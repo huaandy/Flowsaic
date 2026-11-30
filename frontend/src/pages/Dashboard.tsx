@@ -6,14 +6,15 @@ import type { CalendarEvent, Page, ScheduleStatus } from '../types'
 
 const timeValue = (time: string) => displayToHours(time) * 60
 
-/** "About 3 semesters" at 15 credits a term, from what's left after this term. */
-function semestersLeft(remaining: number) {
-  if (remaining <= 0) return 'Requirements covered by current enrollment'
+/** "About 3 semesters" at 15 credits a term, from what's left after this term (and, with
+ * afterPlan, after the credits already in the Semester Planner). */
+function semestersLeft(remaining: number, afterPlan = false) {
+  if (remaining <= 0) return afterPlan ? 'your plan covers the rest' : 'Requirements covered by current enrollment'
   const terms = Math.ceil(remaining / 15)
-  return `About ${terms} ${terms === 1 ? 'semester' : 'semesters'} at 15 credits a term`
+  return `${afterPlan ? 'about' : 'About'} ${terms} more ${terms === 1 ? 'semester' : 'semesters'}${afterPlan ? ' after that' : ' at 15 credits a term'}`
 }
 
-export function Dashboard({ go, calendarEvents, onAddEvent, scheduleStatus, savedScheduleCount, askFlow, viewSchedule, studentName, progress, completed, termName }: { go: (p: Page) => void; calendarEvents: CalendarEvent[]; onAddEvent: (draft: EventDraft) => Promise<boolean>; scheduleStatus: ScheduleStatus; savedScheduleCount: number; askFlow: (question: string) => void; viewSchedule: () => void; studentName: string; progress: ApiProgress | null; completed: ApiCompletedCourse[]; termName: string }) {
+export function Dashboard({ go, calendarEvents, onAddEvent, scheduleStatus, savedScheduleCount, askFlow, viewSchedule, studentName, progress, completed, termName, plannerCredits }: { plannerCredits: number; go: (p: Page) => void; calendarEvents: CalendarEvent[]; onAddEvent: (draft: EventDraft) => Promise<boolean>; scheduleStatus: ScheduleStatus; savedScheduleCount: number; askFlow: (question: string) => void; viewSchedule: () => void; studentName: string; progress: ApiProgress | null; completed: ApiCompletedCourse[]; termName: string }) {
   const [scheduleView, setScheduleView] = useState<'day' | 'week'>('day')
   const [eventDialogOpen, setEventDialogOpen] = useState(false)
   const [newEvent, setNewEvent] = useState({ title: '', time: '12:00', location: '' })
@@ -76,7 +77,7 @@ export function Dashboard({ go, calendarEvents, onAddEvent, scheduleStatus, save
         <div className="degree-completion-summary"><strong>{percent === null ? '—' : `${percent}%`}</strong><span>Degree completion</span></div>
         <div className="bar"><i style={{ width: `${percent ?? 0}%` }} /></div>
         <p className="credit-summary"><strong>{required ? `${earned} of ${required} credits completed` : `${earned} credits completed`}</strong>{remaining !== null && <span> · {remaining} remaining</span>}</p>
-        <div className="degree-projection"><span className="degree-projection-icon"><Icon name="calendar" size={18} /></span><div><span>Left after this semester</span><strong>{remaining === null ? 'Not known yet' : `${Math.max(0, remaining - inProgressHours)} credits`}</strong><p>{remaining === null ? 'Needs a degree plan or mySAU audit' : `${semestersLeft(remaining - inProgressHours)} (estimate)`}</p></div></div>
+        <div className="degree-projection"><span className="degree-projection-icon"><Icon name="calendar" size={18} /></span><div><span>Left after this semester</span><strong>{remaining === null ? 'Not known yet' : `${Math.max(0, remaining - inProgressHours)} credits`}</strong><p>{remaining === null ? 'Needs a degree plan or mySAU audit' : plannerCredits > 0 ? `${plannerCredits} planned in your Semester Planner · ${semestersLeft(remaining - inProgressHours - plannerCredits, true)} (estimate)` : `${semestersLeft(remaining - inProgressHours)} (estimate)`}</p></div></div>
         <button className="text-btn degree-progress-link" onClick={() => go('Degree Progress')}>View degree progress <Icon name="arrow" size={15} /></button>
       </article>
       <article className="card semester-card">

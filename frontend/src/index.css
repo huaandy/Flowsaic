@@ -249,13 +249,13 @@ header strong{color:#050505;font-weight:600}
 .audit-status.in-progress{background:#e7f3ff;color:#1877f2}
 .audit-status.planned{background:#f0ecff;color:#7969b6}
 .audit-status.remaining{background:#f0f2f5;color:#65676b}
-.record-label{font-size:11px;font-style:normal;font-weight:700;border-radius:20px;padding:4px 8px;white-space:nowrap}
+.record-label{font-size:12px;font-style:normal;font-weight:700;border-radius:20px;padding:4px 8px;white-space:nowrap}
 .record-label.completed{background:#e6f5ee;color:#1b7f5a}
 .record-label.in-progress{background:#e7f3ff;color:#1877f2}
 .record-label.planned{background:#f0ecff;color:#7969b6}
 .record-label.remaining{background:#f0f2f5;color:#65676b}
 .audit-actions{display:flex;gap:5px}
-.audit-actions button{border:0;background:transparent;color:#1877f2;font-size:11px;font-weight:600;padding:5px}
+.audit-actions button{border:0;background:transparent;color:#1877f2;font-size:12px;font-weight:600;padding:5px}
 .audit-actions button:hover{text-decoration:underline}
 .degree-side{display:flex;flex-direction:column;gap:14px;position:sticky;top:82px}
 .degree-projection-card{padding:22px}
@@ -265,7 +265,7 @@ header strong{color:#050505;font-weight:600}
 .projection-meter .bar{height:8px}
 .projection-meter>span{display:block;margin-top:9px;color:#65676b;font-size:12px}
 .projection-meter b{color:#050505}
-.projection-legend{display:flex;gap:14px;margin:0 0 18px;font-size:11px;color:#65676b}
+.projection-legend{display:flex;gap:14px;margin:0 0 18px;font-size:12px;color:#65676b}
 .projection-legend span{display:flex;align-items:center;gap:5px}
 .projection-legend i{width:8px;height:8px;border-radius:2px}
 .projection-legend .confirmed{background:#1877f2}
@@ -291,7 +291,7 @@ header strong{color:#050505;font-weight:600}
 .catalog-tools{padding:0;margin-bottom:14px}
 .catalog-tools .searchbar{margin:0;border:0;box-shadow:none;border-radius:10px}
 .catalog-filters{border-top:1px solid #e4e6e9;padding:14px;display:grid;grid-template-columns:repeat(4,minmax(135px,1fr));gap:10px}
-.catalog-filters label{display:flex;flex-direction:column;gap:6px;color:#65676b;font-size:11px;font-weight:600}
+.catalog-filters label{display:flex;flex-direction:column;gap:6px;color:#65676b;font-size:12px;font-weight:600}
 .catalog-filters select{height:38px;border:1px solid #ced0d4;border-radius:8px;background:#fff;color:#050505;padding:0 8px;font-size:12px;min-width:0}
 .catalog-filters select:focus{outline:0;border-color:#1877f2;box-shadow:0 0 0 3px #1877f21f}
 .catalog-filters .clear-filters{height:38px;align-self:end}
@@ -301,7 +301,7 @@ header strong{color:#050505;font-weight:600}
 .catalog-course{padding:20px;align-self:start}
 .catalog-course-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .catalog-badges{display:flex;align-items:center;gap:6px}
-.eligibility{font-size:11px;font-weight:700;border-radius:20px;padding:5px 8px}
+.eligibility{font-size:12px;font-weight:700;border-radius:20px;padding:5px 8px}
 .eligibility.eligible{background:#e6f5ee;color:#1b7f5a}
 .eligibility.ineligible{background:#fff0e3;color:#a85d25}
 .catalog-course h2{font-size:18px;line-height:1.25;margin:15px 0 7px;letter-spacing:-.3px}
@@ -310,10 +310,10 @@ header strong{color:#050505;font-weight:600}
 .professor-rating{display:flex;align-items:center;gap:5px;font-size:12px;margin:2px 0 11px;font-weight:600}
 .professor-rating .stars{color:#f5a623;font-size:15px}
 .professor-rating span:last-child{color:#65676b}
-.course-eligibility-note{min-height:32px;border-radius:7px;background:#f0f2f5;color:#65676b;padding:7px 9px;display:flex;align-items:center;gap:7px;font-size:11px}
+.course-eligibility-note{min-height:32px;border-radius:7px;background:#f0f2f5;color:#65676b;padding:7px 9px;display:flex;align-items:center;gap:7px;font-size:12px}
 .course-eligibility-note .warning-text{color:#a85d25}
 .course-status-stack{display:flex;flex-wrap:wrap;gap:6px;min-height:32px}
-.course-status{min-height:30px;border-radius:7px;padding:6px 8px;display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600}
+.course-status{min-height:30px;border-radius:7px;padding:6px 8px;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600}
 .course-status.prerequisite-status{background:#fff0e3;color:#9b5928}
 .course-status.enrolled-conflict{background:#fdeceb;color:#a44839}
 .course-status.proposal-conflict{background:#f0ecff;color:#6f5cad}
@@ -326,16 +326,16 @@ header strong{color:#050505;font-weight:600}
 .course-enrolled-conflict{border-color:#e8b7b1}
 .course-proposal-conflict{border-color:#cfc3f2}
 .catalog-plan-action{margin-left:auto;display:flex;align-items:center;gap:8px}
-.catalog-plan-action small{font-size:11px;color:#7969b6;font-weight:700;white-space:nowrap}
+.catalog-plan-action small{font-size:12px;color:#7969b6;font-weight:700;white-space:nowrap}
 .catalog-plan-action .primary,.catalog-plan-action .ghost{margin-left:0!important}
 .course-detail-panel{border-top:1px solid #e4e6e9;margin-top:14px;padding-top:14px}
 .detail-facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.detail-facts>span{background:#f7f8fa;border-radius:7px;padding:9px;font-size:11px;color:#65676b;display:flex;flex-direction:column;gap:4px}
+.detail-facts>span{background:#f7f8fa;border-radius:7px;padding:9px;font-size:12px;color:#65676b;display:flex;flex-direction:column;gap:4px}
 .detail-facts b{color:#050505}
 .course-detail-panel h3{font-size:13px;margin:16px 0 7px}
 .catalog-section{min-height:57px;border-top:1px solid #e4e6e9;display:grid;grid-template-columns:minmax(180px,1fr) auto auto;gap:10px;align-items:center}
 .catalog-section>div:first-child{display:flex;flex-direction:column;gap:4px}
-.catalog-section strong,.catalog-section span,.catalog-section small{font-size:11px}
+.catalog-section strong,.catalog-section span,.catalog-section small{font-size:12px}
 .catalog-section>div:first-child span{color:#65676b}
 .section-rating{display:flex;flex-direction:column;color:#f5a623}
 .section-rating small{color:#65676b}
@@ -366,11 +366,11 @@ header strong{color:#050505;font-weight:600}
 .planner-term.current .planner-term-head{background:#f3f8ff}
 .planner-term.planned .planner-term-head{background:#f8f6ff}
 .planner-term-head h2{font-size:17px;margin:6px 0 0}
-.term-status{display:inline-flex;width:max-content;border-radius:20px;padding:4px 7px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.7px}
+.term-status{display:inline-flex;width:max-content;border-radius:20px;padding:4px 7px;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.7px}
 .term-status.current{color:#1877f2;background:#e7f3ff}
 .term-status.planned{color:#7969b6;background:#eee9ff}
 .term-status.completed{color:#1b7f5a;background:#e6f5ee}
-.credit-total{background:#fff;border:1px solid #e4e6e9;border-radius:20px;padding:6px 9px;font-size:11px;font-weight:700;color:#65676b}
+.credit-total{background:#fff;border:1px solid #e4e6e9;border-radius:20px;padding:6px 9px;font-size:12px;font-weight:700;color:#65676b}
 .credit-total.overload{background:#fff0e3;color:#a85d25;border-color:#f2c7a8}
 .planner-course-list{padding:7px 12px 4px}
 .planner-course-chip{margin-top:8px;padding:9px 7px;display:grid;grid-template-columns:4px minmax(0,1fr) auto}
@@ -378,7 +378,7 @@ header strong{color:#050505;font-weight:600}
 .planner-course-main{border:0;background:transparent;display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;min-width:0;padding:0;color:#050505}
 .planner-course-main strong,.planner-course-main small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .planner-course-main strong{font-size:12px}
-.planner-course-main small{font-size:11px;color:#65676b}
+.planner-course-main small{font-size:12px;color:#65676b}
 .planner-course-actions{position:relative;display:flex;align-items:center;gap:4px}
 .planner-course-actions:focus-within{z-index:20}
 .planner-course-actions select{width:126px;min-width:126px;height:32px;padding:0 8px;border:1px solid #ccd0d5;background:#fff;color:#1c1e21;border-radius:7px;cursor:pointer;font:600 11px/1 Inter,Arial,sans-serif;color-scheme:light}
@@ -388,9 +388,9 @@ header strong{color:#050505;font-weight:600}
 .planner-course-actions select option:checked{background:#e7f3ff;color:#166fe5}
 .planner-course-actions button{width:27px;height:27px;border:0;border-radius:6px;background:#f0f2f5;color:#65676b;font-size:17px}
 .planner-course-actions button:hover{background:#fdeae7;color:#a44839}
-.term-warning{margin:9px 12px 0;border-radius:7px;background:#fff4e8;color:#9b642e;padding:7px 8px;display:flex;align-items:center;gap:6px;font-size:11px}
+.term-warning{margin:9px 12px 0;border-radius:7px;background:#fff4e8;color:#9b642e;padding:7px 8px;display:flex;align-items:center;gap:6px;font-size:12px}
 .planner-term>.add-course{width:calc(100% - 24px);margin:8px 12px 12px}
-.term-schedule-button{width:100%;height:42px;border:0;border-top:1px solid #e4e6e9;border-radius:0 0 11px 11px;background:#f7f8fa;color:#1877f2;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:5px}
+.term-schedule-button{width:100%;height:42px;border:0;border-top:1px solid #e4e6e9;border-radius:0 0 11px 11px;background:#f7f8fa;color:#1877f2;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:5px}
 .term-schedule-button:hover{background:#e7f3ff}
 .planner-wide-warning{margin-top:14px;border:1px solid #e8d8a6;border-radius:9px;background:#fff9e8;color:#765b22;padding:12px 14px;display:flex;align-items:center;gap:10px;font-size:12px}
 .planner-wide-warning span{display:flex;gap:4px}
@@ -453,7 +453,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .sidebar nav button.active .icon{color:#1877f2}
 .sidebar nav em{background:#eee9ff;color:#6f5cad}
 .sidebar nav .nav-section-label{border-color:#e4e6e9;margin-top:9px}
-.sidebar nav .nav-section-label span{color:#8a8d91;font-size:10px}
+.sidebar nav .nav-section-label span{color:#8a8d91;font-size:12px}
 .profile{border-color:#e4e6e9;padding:14px 6px 0;color:#65676b}
 .profile strong{color:#050505}
 .profile small{color:#65676b}
@@ -487,7 +487,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .header-profile:hover{background:#f0f2f5}
 .header-profile>span{display:flex;flex-direction:column;gap:1px}
 .header-profile strong{font-size:12px}
-.header-profile small{font-size:10px;color:#65676b}
+.header-profile small{font-size:12px;color:#65676b}
 .notify{background:#e4e6eb}
 .mobile-menu{width:40px;height:40px;border-radius:50%;background:#e4e6eb}
 .mobile-bottom-nav{display:none}
@@ -582,7 +582,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
   .header-actions{display:flex!important}
   .canvas{padding:24px 18px 88px}
   .mobile-bottom-nav{position:fixed;display:grid;grid-template-columns:repeat(5,1fr);inset:auto 0 0 0;height:64px;background:#fff;border-top:1px solid #dfe1e5;box-shadow:0 -2px 8px #0000000f;z-index:29;padding:3px max(8px,env(safe-area-inset-right)) max(3px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
-  .mobile-bottom-nav button{border:0;background:transparent;color:#65676b;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:10px;font-weight:600}
+  .mobile-bottom-nav button{border:0;background:transparent;color:#65676b;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;font-weight:600}
   .mobile-bottom-nav button.active{color:#1877f2;background:#e7f3ff}
   .toast{bottom:76px}
 }
@@ -631,7 +631,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 
 /* Dashboard next-step status */
 .semester-schedule-status>div.semester-schedule-copy{display:grid;grid-template-columns:auto auto;gap:4px 8px;align-items:center}
-.semester-schedule-copy>small{grid-column:1/-1;color:#65676b;font-size:11px}
+.semester-schedule-copy>small{grid-column:1/-1;color:#65676b;font-size:12px}
 .semester-schedule-status>button{color:#1877f2;background:#e7f3ff;border-radius:8px;padding:7px 9px}
 .schedule-status-draft-saved{background:#e7f3ff;color:#2864ad}
 .schedule-status-pending-approval{background:#fff0e3;color:#a85d25}
@@ -645,7 +645,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .planner-term.planned{border-color:#d3c9f1}
 .term-warning{gap:6px}
 .term-warning>span{flex:1;line-height:1.35}
-.term-warning>button{border:0;border-radius:6px;background:#fff;color:#9b642e;padding:4px 6px;font-size:10px;font-weight:700}
+.term-warning>button{border:0;border-radius:6px;background:#fff;color:#9b642e;padding:4px 6px;font-size:12px;font-weight:700}
 .audit-course:has(.audit-status.remaining){background:#fffaf5;box-shadow:inset 3px 0 #ed9a54}
 .audit-course:has(.audit-status.remaining) .record-label{background:#fff0e3;color:#a85d25}
 
@@ -673,9 +673,9 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .recurrence-scope{margin-top:15px;border:1px solid #dfe1e5;border-radius:9px;background:#f7f8fa;padding:10px}
 .recurrence-scope>span{display:block;font-size:12px;font-weight:700;margin-bottom:7px}
 .recurrence-scope>div{display:flex;background:#e4e6e9;border-radius:8px;padding:3px}
-.recurrence-scope button{flex:1;height:31px;border:0;border-radius:6px;background:transparent;color:#65676b;font-size:11px;font-weight:700}
+.recurrence-scope button{flex:1;height:31px;border:0;border-radius:6px;background:transparent;color:#65676b;font-size:12px;font-weight:700}
 .recurrence-scope button.active{background:#fff;color:#1877f2;box-shadow:0 1px 3px #0000001a}
-.recurrence-scope small{display:block;margin-top:7px;color:#65676b;font-size:11px}
+.recurrence-scope small{display:block;margin-top:7px;color:#65676b;font-size:12px}
 
 /* More intentional contextual colors */
 .calendar-toolbar .square-button .icon,.calendar-toolbar .ask-calendar-button .icon{color:#168b8d}
@@ -728,7 +728,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .profile-popover-head{display:flex;align-items:center;gap:10px;padding:7px 8px 12px;border-bottom:1px solid #e4e6e9}
 .profile-popover-head>div:last-child{display:flex;flex-direction:column;gap:3px}
 .profile-popover-head strong{font-size:13px}
-.profile-popover-head small{font-size:11px;color:#65676b}
+.profile-popover-head small{font-size:12px;color:#65676b}
 .profile-menu-list{padding-top:7px}
 .profile-menu-list>button{width:100%;height:48px;border:0;border-radius:8px;background:#fff;color:#050505;padding:0 9px;display:flex;align-items:center;gap:11px;font-size:13px;font-weight:600;text-align:left}
 .profile-menu-list>button:hover{background:#f0f2f5}
@@ -762,7 +762,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .profile-hero-card>div:nth-child(2){flex:1}
 .profile-hero-card h2{font-size:25px;margin:5px 0}
 .profile-hero-card p{font-size:13px;color:#65676b;margin:0 0 8px}
-.profile-standing{display:flex;align-items:center;gap:5px;color:#1b7f5a;font-size:11px;font-weight:700}
+.profile-standing{display:flex;align-items:center;gap:5px;color:#1b7f5a;font-size:12px;font-weight:700}
 .profile-hero-actions{display:flex;align-items:center;gap:8px}
 .photo-upload{cursor:pointer}
 .photo-upload input{display:none}
@@ -773,7 +773,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .profile-fields small{font-weight:400;color:#8a8d91}
 .academic-summary-card{align-self:start}
 .profile-stat-row{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:14px}
-.profile-stat-row>span{background:#f0f6ff;border-radius:9px;padding:12px;color:#65676b;font-size:11px}
+.profile-stat-row>span{background:#f0f6ff;border-radius:9px;padding:12px;color:#65676b;font-size:12px}
 .profile-stat-row b{display:block;font-size:21px;color:#1877f2;margin-bottom:3px}
 .profile-academic-detail{border-top:1px solid #e4e6e9;border-bottom:1px solid #e4e6e9;padding:11px 0;margin-bottom:3px;display:flex;flex-direction:column;gap:10px}
 .profile-academic-detail span{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:#65676b}
@@ -796,7 +796,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .rating-preference button{border:0;background:transparent;color:#bcc0c4;font-size:25px;padding:0 2px}
 .rating-preference button.active{color:#f5a623}
 .rating-preference strong{font-size:13px;margin-left:8px}
-.preference-card>small{font-size:11px;color:#65676b}
+.preference-card>small{font-size:12px;color:#65676b}
 
 /* Settings */
 .settings-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
@@ -813,7 +813,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .setting-row:hover{background:#f7f8fa}
 .setting-row>span{display:flex;flex-direction:column;gap:4px}
 .setting-row strong{font-size:12px}
-.setting-row small{font-size:11px;color:#65676b}
+.setting-row small{font-size:12px;color:#65676b}
 .setting-row>i{width:34px;height:20px;border-radius:20px;background:#bcc0c4;position:relative;flex:none}
 .setting-row>i:after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;left:2px;top:2px;box-shadow:0 1px 3px #0003;transition:.18s}
 .setting-row>i.active{background:#1877f2}
@@ -840,7 +840,7 @@ header>.search kbd{border:0;border-radius:6px;background:#fff;box-shadow:0 1px 2
 .flow-reminder{padding:15px;display:flex;gap:10px}
 .flow-reminder img{width:42px;height:42px;border-radius:10px}
 .flow-reminder strong{font-size:12px}
-.flow-reminder p{font-size:11px;line-height:1.5;color:#65676b;margin:5px 0 0}
+.flow-reminder p{font-size:12px;line-height:1.5;color:#65676b;margin:5px 0 0}
 .help-empty{text-align:center;padding:30px;color:#65676b}
 
 /* Signed-out prototype state */
@@ -896,9 +896,9 @@ html[data-appearance="dark"] h1,html[data-appearance="dark"] h2,html[data-appear
 .profile-fields label strong{overflow-wrap:anywhere}
 .readonly-account-fields{display:grid;gap:8px;margin-bottom:12px}
 .readonly-account-fields>span{display:flex;flex-direction:column;gap:4px;border:1px solid #e4e6e9;border-radius:8px;background:#f7f8fa;padding:9px 10px}
-.readonly-account-fields small{font-size:10px;color:#65676b}
+.readonly-account-fields small{font-size:12px;color:#65676b}
 .readonly-account-fields strong{font-size:12px;overflow-wrap:anywhere}
-.university-managed-caption{margin:0 0 12px;color:#65676b;font-size:11px;line-height:1.5}
+.university-managed-caption{margin:0 0 12px;color:#65676b;font-size:12px;line-height:1.5}
 
 @media(max-width:860px){
   .sidebar.collapsed .profile{width:100%;padding:10px 8px;justify-content:flex-start;align-self:stretch}
@@ -1127,7 +1127,7 @@ header>.header-search{position:relative;display:flex;align-items:center;gap:8px;
 .header-search-results span{display:flex;flex-direction:column;gap:3px;min-width:0}
 .header-search-results strong{font-size:13px}
 .header-search-results small{font-size:12px;color:#65676b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.header-search-results em{flex:none;font-style:normal;font-size:11px;color:#1877f2}
+.header-search-results em{flex:none;font-style:normal;font-size:12px;color:#1877f2}
 .header-search-empty{padding:12px 10px;font-size:13px;color:#65676b}
 .builder-head .builder-schedule-picker{display:block;margin-top:8px}
 .builder-schedule-picker,.calendar-schedule-select select{height:36px;max-width:220px;border:1px solid #ced0d4;border-radius:8px;background:#fff;color:#050505;padding:0 8px;font-size:12px}
@@ -1154,3 +1154,55 @@ html[data-theme="dark"] .header-search-results button:hover{background:#3a3b3c}
 html[data-theme="dark"] .flow-latest-schedule{background:#202e40;border-color:#4e6c91}
 html[data-theme="dark"] .flow-latest-schedule strong{color:var(--text)}
 @media(max-width:720px){.flow-latest-schedule{flex-direction:column;align-items:stretch}.flow-latest-actions{justify-content:flex-end}}
+/* Text never goes below 12px. A <small> with no size of its own shrinks to ~80% of its parent (9.6px inside 12px text). */
+small{font-size:max(12px,.8333em)}
+/* Spacing fixes (Nov 30): room between text and the button or box after it. Kept here, after the
+   older layered rules, so each one wins without touching them. */
+.degree-progress-card .credit-summary{margin-bottom:14px}
+.schedule-card>.timeline>.schedule-summary:only-child{margin:0;padding:2px 4px 12px}
+.account-section .settings-copy+button{margin-top:14px}
+.account-section button+.settings-copy{margin-top:12px}
+.catalog-grid+.catalog-results-head{margin-top:16px}
+.builder-ai-insight p{margin-bottom:12px}
+/* Dashboard's Degree Progress + Current semester row (Nov 30). The older rule forced columns of at
+   least 300px and 480px, so between ~720px and ~1086px wide the page scrolled sideways and cut off
+   the Start button. Both columns now shrink together, and stack once they'd get too narrow. */
+.stats-grid{grid-template-columns:minmax(260px,1fr) minmax(0,1.45fr)}
+@media(max-width:960px){.stats-grid{grid-template-columns:1fr}}
+/* Create Schedule: timetable + side column (Nov 30). The older rule needed ~1346px of window and
+   only stacked at 1100px, so in between the page scrolled sideways. The timetable may shrink to
+   600px; below 1300px the side column goes under it. A collapsed side column still wins. */
+.schedule-builder{grid-template-columns:minmax(600px,1fr) 360px}
+@media(max-width:1300px){.schedule-builder{grid-template-columns:1fr}}
+/* Semester Planner (Nov 30): empty state, remove-semester button, add-course search. */
+.planner-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:36px 24px;margin-bottom:18px}
+.planner-empty>strong{font-size:17px}
+.planner-empty>p{max-width:520px;margin:0 0 6px;font-size:13px;line-height:1.55;color:var(--muted)}
+.planner-empty>.primary{display:flex;align-items:center;gap:6px}
+.planner-term-head-actions{display:flex;align-items:center;gap:8px}
+.term-remove{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:16px;line-height:1;display:grid;place-items:center;cursor:pointer}
+.term-remove:hover{background:#fdecec;border-color:#f0b4b4;color:#c62828}
+.planner-term-empty{margin:12px 0 0;font-size:12px;color:var(--muted)}
+.planner-add-search{margin-top:12px}
+.planner-add-input{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;padding:4px 4px 4px 10px;background:var(--surface);color:var(--muted)}
+.planner-add-input input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:13px;color:var(--text);height:30px}
+.planner-add-input .ghost{height:30px;padding:0 10px;font-size:12px}
+.planner-add-results{margin-top:6px;border:1px solid var(--line);border-radius:9px;background:var(--surface);max-height:240px;overflow:auto}
+.planner-add-results>p{margin:0;padding:12px;font-size:12px;color:var(--muted)}
+.planner-add-results>button{width:100%;display:grid;grid-template-columns:auto 1fr;column-gap:8px;row-gap:2px;align-items:baseline;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;padding:10px 12px;font-size:12px;color:var(--text);cursor:pointer}
+.planner-add-results>button:last-child{border-bottom:0}
+.planner-add-results>button:hover{background:#eaf2ff}
+.planner-add-results>button>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.planner-add-results>button>small{grid-column:2;color:var(--muted)}
+html[data-theme="dark"] .planner-add-results>button:hover{background:#26324a}
+html[data-theme="dark"] .term-remove:hover{background:#3a2326;border-color:#7a3b3f;color:#ff9a9a}
+.planner-draft-tag{display:inline-block;margin-top:4px;padding:1px 7px;border-radius:999px;background:#eaf2ff;color:#1858c9;font-size:12px;font-style:normal;font-weight:600}
+html[data-theme="dark"] .planner-draft-tag{background:#21324f;color:#9cc2ff}
+/* Planner course card (Nov 30): the Move dropdown used to sit beside the course name and squeezed it
+   to ~80px once a second semester existed. It now has its own full-width row under the name. */
+.planner-course-chip{grid-template-columns:4px minmax(0,1fr) auto;row-gap:8px;align-items:start}
+.planner-course-chip>i{grid-row:1 / -1;height:auto;align-self:stretch;min-height:32px}
+.planner-course-chip>.planner-course-actions:not(.planner-move-row){align-self:center}
+.planner-move-row{grid-column:2 / 4}
+.planner-move-row select{width:100%;min-width:0}
+.planner-draft-tag{white-space:nowrap}

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { prereqText } from '../api/adapters'
 import type { ApiProgress, ApiProgressCourse, ApiRequirementNode, RequirementStatus } from '../api/types'
 import { Icon } from '../components/Icon'
+import { finishTerm, type PlannerTerms } from '../planner'
 
 type RowStatus = 'Completed' | 'In progress' | 'Planned' | 'Remaining'
 const TONES = ['blue', 'purple', 'orange', 'mint']
@@ -21,20 +22,24 @@ function nodePercent(node: ApiRequirementNode) {
 }
 
 // The requirement tree, can-take and blocked lists all come from GET /me/progress (the student's
-// mySAU audit, or their public degree map). "Planned" = in the Create Schedule draft.
-export function DegreePage({ progress, termName, draftCodes, openCatalog, addToPlan, askFlow }: { progress: ApiProgress | null; termName: string; draftCodes: Set<string>; openCatalog: (code: string) => void; addToPlan: (code: string) => void; askFlow: (question: string) => void }) {
+// mySAU audit, or their public degree map). "Planned" = in the Semester Planner or the Create
+// Schedule draft (Nov 30; it used to be the draft only). Add-to-plan buttons still mean the draft.
+export function DegreePage({ progress, termName, draftCodes, plannedCodes, plannedCredits, plannerTerms, openCatalog, addToPlan, askFlow }: { progress: ApiProgress | null; termName: string; draftCodes: Set<string>; plannedCodes: Set<string>; plannedCredits: number; plannerTerms: PlannerTerms; openCatalog: (code: string) => void; addToPlan: (code: string) => void; askFlow: (question: string) => void }) {
   const [expanded, setExpanded] = useState<string[]>([])
   const [auditOpen, setAuditOpen] = useState(false)
   if (!progress) return <div className="card catalog-empty"><Icon name="chart" /><strong>Loading your degree progress…</strong></div>
-  const statusFor = (course: ApiProgressCourse): RowStatus => course.status === 'passed' ? 'Completed' : course.status === 'in_progress' ? 'In progress' : draftCodes.has(course.code) ? 'Planned' : 'Remaining'
-  const rowLabel = (course: ApiProgressCourse) => course.status === 'option' && !draftCodes.has(course.code) ? 'Option' : course.status === 'counted_elsewhere' ? 'Counted elsewhere' : statusFor(course)
+  const statusFor = (course: ApiProgressCourse): RowStatus => course.status === 'passed' ? 'Completed' : course.status === 'in_progress' ? 'In progress' : plannedCodes.has(course.code) ? 'Planned' : 'Remaining'
+  const rowLabel = (course: ApiProgressCourse) => course.status === 'option' && !plannedCodes.has(course.code) ? 'Option' : course.status === 'counted_elsewhere' ? 'Counted elsewhere' : statusFor(course)
   const canTake = new Map(progress.can_take.map(course => [course.code, course]))
   const blocked = new Map(progress.blocked.map(course => [course.code, course]))
   const { earned, in_progress: inProgressCredits, required } = progress.hours
-  const plannedCredits = progress.can_take.filter(c => draftCodes.has(c.code)).reduce((total, c) => total + c.credits, 0)
   const projectedCredits = earned + inProgressCredits + plannedCredits
   const remainingAfter = required ? Math.max(0, required - projectedCredits) : null
-  const projection = remainingAfter === null ? 'Not known yet' : remainingAfter === 0 ? 'Requirements covered' : `About ${Math.ceil(remainingAfter / 15)} more ${Math.ceil(remainingAfter / 15) === 1 ? 'semester' : 'semesters'}`
+  const finish = required ? finishTerm(plannerTerms, Math.max(0, required - earned - inProgressCredits)) : null
+  const moreTerms = remainingAfter ? Math.ceil(remainingAfter / 15) : 0
+  const projection = remainingAfter === null ? 'Not known yet'
+    : remainingAfter === 0 ? (finish ? `Finish after ${finish}` : 'Requirements covered')
+    : `About ${moreTerms} more ${moreTerms === 1 ? 'semester' : 'semesters'}${plannedCredits ? ' after your plan' : ''}`
   const program = progress.source === 'audit' ? 'Your mySAU degree audit' : progress.plan ? `${progress.plan.name} · ${progress.plan.catalog_year} catalog` : 'No degree plan yet'
   const remainingCourses = progress.requirements.flatMap(allCourses).filter(c => statusFor(c) === 'Remaining' && c.status === 'needed')
 
@@ -97,7 +102,7 @@ export function DegreePage({ progress, termName, draftCodes, openCatalog, addToP
         })}
       </article>
       <aside className="degree-side">
-        <article className="card projection degree-projection-card"><span className="eyebrow">GRADUATION PROJECTION</span><h2>{projection}</h2><p>Estimate at 15 credits a term. Completed credits, current enrollment and your {termName} draft are kept separate.</p><div className="projection-meter"><div className="bar"><i style={{ width: `${required ? Math.min(100, projectedCredits / required * 100) : 0}%` }} /></div><span><b>{projectedCredits}</b> projected credits</span></div><div className="projection-legend"><span><i className="confirmed" />{earned} completed</span><span><i className="in-progress" />{inProgressCredits} in progress</span><span><i className="estimated" />{plannedCredits} planned</span></div><button className="primary wide" onClick={() => setAuditOpen(true)}>View detailed audit</button></article>
+        <article className="card projection degree-projection-card"><span className="eyebrow">GRADUATION PROJECTION</span><h2>{projection}</h2><p>Planned credits come from your Semester Planner and your {termName} draft. Anything not planned yet is estimated at 15 credits a term.</p><div className="projection-meter"><div className="bar"><i style={{ width: `${required ? Math.min(100, projectedCredits / required * 100) : 0}%` }} /></div><span><b>{projectedCredits}</b> projected credits</span></div><div className="projection-legend"><span><i className="confirmed" />{earned} completed</span><span><i className="in-progress" />{inProgressCredits} in progress</span><span><i className="estimated" />{plannedCredits} planned</span></div><button className="primary wide" onClick={() => setAuditOpen(true)}>View detailed audit</button></article>
         <article className="ai-card builder-ai-insight degree-ai-insight"><img className="ai-orb flow-koi-icon" src="/assets/flow-koi.png" alt="Flow koi icon" /><div><span className="eyebrow">AI INSIGHT</span><h3>Need degree guidance?</h3><p>Review requirements, course sequencing, and graduation timing.</p><button onClick={() => askFlow('Review my degree requirements and tell me what I should prioritize next.')}><Icon name="chat" size={15} /> Ask Flow</button></div></article>
       </aside>
     </div>
