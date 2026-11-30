@@ -226,11 +226,13 @@ class FakeLocator:
             self.page.breaks -= 1
             raise Error("strict mode violation: <a>Private Person, ID 123</a>")
 
-    def wait_for(self, timeout=None):
+    def wait_for(self, state=None, timeout=None):
         pass
 
 
 class FakeMySAU:
+    url = ""  # no page path: menu clicks keep their first visible match
+
     def __init__(self, breaks_on=None, breaks=99):
         self.breaks_on, self.breaks = breaks_on, breaks
         self.visited, self.clicked = [], []
@@ -326,6 +328,232 @@ def test_a_menu_click_that_times_out_is_not_retried():
     with pytest.raises(connect_timeout):
         connect.click_nav(page, "Academics")
     assert page.clicked == ["Academics"]  # a 60 s wait already happened; don't double it
+
+
+# --- file capture -------------------------------------------------------------------------
+
+class FakeRoute:
+    """A request. settled=True: Playwright already answered it (we stopped intercepting
+    while it was in flight, or its popup closed), so answering again fails."""
+
+    def __init__(self, headers, settled=False, resource_type="document"):
+        self.request = SimpleNamespace(resource_type=resource_type)
+        self.headers, self.settled, self.answers = headers, settled, []
+
+    def _answer(self, how):
+        if self.settled:
+            raise Error("Route.fulfill: Route is already handled!")
+        self.answers.append(how)
+
+    def fetch(self):
+        return SimpleNamespace(headers=self.headers, body=lambda: b"csv bytes")
+
+    def fulfill(self, **kwargs):
+        self._answer("fulfill")
+
+    def continue_(self):
+        self._answer("continue")
+
+
+class CaptureContext:
+    def __init__(self, routes):
+        self.routes, self.unrouted = routes, None
+
+    def route(self, pattern, handler):
+        self.handler = handler
+
+    def unroute_all(self, behavior=None):
+        self.unrouted = behavior
+
+
+class CapturePage:
+    def __init__(self, context):
+        self.context = context
+
+    def wait_for_timeout(self, ms):
+        pass
+
+
+def test_capture_survives_requests_playwright_already_settled():
+    late = FakeRoute({"content-type": "text/html"}, settled=True)  # popup request, in flight at unroute
+    csv = FakeRoute({"content-type": "text/csv"})
+    context = CaptureContext([late, csv])
+
+    def click():
+        for route in context.routes:
+            context.handler(route)  # must not raise: that error would fail the audit's next click
+
+    body = connect.capture_file(context, CapturePage(context), "csv", click)
+    assert body == b"csv bytes"
+    assert csv.answers == ["fulfill"] and late.answers == []
+    assert context.unrouted == "ignoreErrors"  # leftover handler errors are dropped, not re-raised
+
+
+def test_a_dropped_request_is_let_through_instead_of_left_hanging(monkeypatch):
+    monkeypatch.setattr(connect, "CAPTURE_TIMEOUT_SECONDS", 0)  # don't sit through the real 90 s wait
+
+    class FetchFails(FakeRoute):
+        def fetch(self):
+            raise Error("Route.fetch: net::ERR_ABORTED")
+
+    route = FetchFails({})
+    context = CaptureContext([route])
+    with pytest.raises(ConnectError, match="csv_not_received"):
+        connect.capture_file(context, CapturePage(context), "csv", lambda: context.handler(route))
+    assert route.answers == ["continue"]
+    assert context.unrouted == "ignoreErrors"
+
+
+# --- a menu item that isn't where it was recorded -----------------------------------------
+
+class Item:
+    def __init__(self, role, name, visible=True, href=None):
+        self.role, self.name, self.visible, self.href = role, name, visible, href
+
+
+class Found:
+    """A locator over fake items: filter(visible=True), .first, count, wait_for, click."""
+
+    def __init__(self, page, items):
+        self.page, self.items = page, items
+
+    def filter(self, visible=None):
+        return Found(self.page, [i for i in self.items if i.visible == visible])
+
+    @property
+    def first(self):
+        return Found(self.page, self.items[:1])
+
+    def count(self):
+        return len(self.items)
+
+    def nth(self, i):
+        return Found(self.page, self.items[i:i + 1])
+
+    def get_attribute(self, name):
+        assert name == "href"
+        return self.items[0].href
+
+    def wait_for(self, state=None, timeout=None):
+        if not [i for i in self.items if i.visible]:
+            from playwright.sync_api import TimeoutError as PlaywrightTimeout
+            raise PlaywrightTimeout("Locator.wait_for: Timeout 30000ms exceeded.")
+
+    def click(self):
+        item = self.items[0]
+        self.page.clicked.append((item.role, item.name, item.where) + ((item.href,) if item.href else ()))
+
+
+class Frame:
+    def __init__(self, page, items, where):
+        self.page, self.items = page, items
+        for item in items:
+            item.where = where
+
+    def _match(self, name, exact, wanted):
+        return [i for i in self.items if wanted(i) and (i.name == name if exact else name.lower() in i.name.lower())]
+
+    def get_by_role(self, role, name, exact=False):
+        return Found(self.page, self._match(name, exact, lambda i: i.role == role))
+
+    def get_by_text(self, text, exact=False):
+        return Found(self.page, self._match(text, exact, lambda i: True))
+
+
+class FakeAcademicsPage(Frame):
+    """The Academics page as one student's mySAU might show it."""
+
+    def __init__(self, items=(), framed=(), url="https://my.saumag.edu/ICS/"):
+        self.clicked, self.url = [], url
+        super().__init__(self, list(items), "page")
+        self.main_frame = self
+        self.frames = [self] + ([Frame(self, list(framed), "frame")] if framed else [])
+
+    def wait_for_load_state(self, *args, **kwargs):
+        pass
+
+    def wait_for_timeout(self, ms):
+        pass
+
+
+def test_a_visible_link_is_clicked_as_recorded():
+    page = FakeAcademicsPage([Item("link", "View All Details")])
+    connect.click_nav(page, "View All Details")
+    assert page.clicked == [("link", "View All Details", "page")]
+
+
+def test_a_button_with_the_links_name_is_clicked_instead():
+    page = FakeAcademicsPage([Item("button", "View All Details")])
+    connect.click_nav(page, "View All Details")
+    assert page.clicked == [("button", "View All Details", "page")]
+
+
+def test_a_link_inside_a_frame_is_clicked_there():
+    page = FakeAcademicsPage(framed=[Item("link", "View All Details")])
+    connect.click_nav(page, "View All Details")
+    assert page.clicked == [("link", "View All Details", "frame")]
+
+
+def test_the_recalculate_button_can_be_a_link():
+    page = FakeAcademicsPage([Item("link", "Recalculate Student Progress")])
+    connect.click_nav(page, "Recalculate Student Progress", role="button")
+    assert page.clicked == [("link", "Recalculate Student Progress", "page")]
+
+
+@pytest.mark.parametrize("items, framed, reason", [
+    ([], [], "link_not_found"),
+    ([Item("link", "Something Else")], [], "link_not_found"),
+    ([Item("link", "View All Details", visible=False)], [], "link_hidden"),
+    ([], [Item("link", "View All Details", visible=False)], "link_hidden"),
+    ([Item("text", "View All Details")], [], "text_not_clickable"),
+])
+def test_nothing_to_click_gives_a_reason_code(items, framed, reason):
+    page = FakeAcademicsPage(items, framed)
+    with pytest.raises(ConnectError) as raised:
+        connect.click_nav(page, "View All Details")
+    assert raised.value.step == reason and page.clicked == []
+
+
+TOP_MENU_ACADEMICS = Item("link", "Academics", href="/ICS/Academics/")  # student workers and staff have it
+
+
+def test_academics_under_student_wins_over_the_top_menu_tab():
+    student_academics = Item("link", "Academics", href="/ICS/Student/Academics.jnz")
+    page = FakeAcademicsPage([TOP_MENU_ACADEMICS, Item("link", "Student", href="/ICS/Student/"),
+                              student_academics], url="https://my.saumag.edu/ICS/Student/")
+    connect.click_nav(page, "Academics", under_current_page=True)
+    assert page.clicked == [("link", "Academics", "page", "/ICS/Student/Academics.jnz")]
+
+
+def test_full_urls_and_case_still_match_the_page_we_are_on():
+    page = FakeAcademicsPage([TOP_MENU_ACADEMICS,
+                              Item("link", "Academics", href="https://my.saumag.edu/ics/student/Academics/")],
+                             url="https://my.saumag.edu/ICS/Student/?tab=1")
+    connect.click_nav(page, "Academics", under_current_page=True)
+    assert page.clicked[0][3] == "https://my.saumag.edu/ics/student/Academics/"
+
+
+def test_with_nothing_under_this_page_the_first_match_is_clicked_as_before():
+    page = FakeAcademicsPage([TOP_MENU_ACADEMICS, Item("link", "Academics", href="/ICS/Other/")],
+                             url="https://my.saumag.edu/ICS/Student/")
+    connect.click_nav(page, "Academics", under_current_page=True)
+    assert page.clicked == [("link", "Academics", "page", "/ICS/Academics/")]
+
+
+def test_other_menu_clicks_keep_the_first_match():
+    page = FakeAcademicsPage([TOP_MENU_ACADEMICS, Item("link", "Academics", href="/ICS/Student/Academics/")],
+                             url="https://my.saumag.edu/ICS/Student/")
+    connect.click_nav(page, "Academics")
+    assert page.clicked[0][3] == "/ICS/Academics/"
+
+
+def test_the_audit_error_names_the_reason_and_no_page_text():
+    page = FakeAcademicsPage([Item("link", "Student"), Item("link", "Academics"),
+                              Item("text", "Private Person, ID 123")])
+    page.goto = lambda url: None
+    result = Captured()
+    connect.run_exports(FakeContext(page), page, {"audit"}, lambda _: None, result)
+    assert result.errors == {"audit": "audit_export:view_all_details_link failed (link_not_found)"}
 
 
 def test_unknown_playwright_errors_keep_only_playwrights_own_wording():

@@ -14,11 +14,14 @@ The browser opens on the machine running the backend. Fine for the demo laptop; 
 problem for semester 2 (noted in AGENTS.md).
 """
 
+import logging
 import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
+
+log = logging.getLogger("flowsaic.mysau")
 
 MYSAU_URL = "https://my.saumag.edu/ICS/"
 MYSAU_HOST = "my.saumag.edu"
@@ -26,11 +29,15 @@ LOGIN_TIMEOUT_SECONDS = 300  # the student has 5 minutes to sign in
 SIGNED_IN_CHECKS = 3  # signed in = the same signed-in mySAU page for this many 1 s checks
 HOME_ATTEMPTS = 3
 STEP_TIMEOUT_MS = 60_000
+NAV_WAIT_MS = 30_000  # wait this long for a menu link before looking for it another way
 RECALCULATE_TIMEOUT_MS = 120_000
 CAPTURE_TIMEOUT_SECONDS = 90
 RECEIVED_PAGE = (
     "<!doctype html><title>Flowsaic</title><body style='font-family:sans-serif;padding:2em'>"
-    "<p>Flowsaic received this file. You can close this tab.</p></body>"
+    # Shown where the export would have downloaded, sometimes the main window. It used to say "You
+    # can close this tab", and closing it ended the whole connect (page_closed), so it says the opposite.
+    "<p><strong>Flowsaic received this file.</strong></p>"
+    "<p>Keep this window open. Flowsaic continues on its own and closes it when it's done.</p></body>"
 )
 
 
@@ -115,15 +122,25 @@ def capture_file(context, page, kind: str, click: Callable[[], None]) -> bytes:
     captured: dict[str, bytes] = {}
 
     def handle(route) -> None:
-        if route.request.resource_type not in ("document", "xhr", "fetch", "other") or captured:
-            route.continue_()
-            return
-        response = route.fetch()
-        if is_wanted(kind, {k.lower(): v for k, v in response.headers.items()}):
-            captured["body"] = response.body()
-            route.fulfill(status=200, content_type="text/html", body=RECEIVED_PAGE)
-        else:
-            route.fulfill(response=response)
+        # A request still in flight when we stop intercepting (or whose popup tab closed) is
+        # settled by Playwright itself; answering it then raises "Route is already handled",
+        # and Playwright re-raises that on our *next* call, failing an unrelated step (the
+        # audit's first click). So a request we can no longer answer is left alone.
+        try:
+            if route.request.resource_type not in ("document", "xhr", "fetch", "other") or captured:
+                route.continue_()
+                return
+            response = route.fetch()
+            if is_wanted(kind, {k.lower(): v for k, v in response.headers.items()}):
+                captured["body"] = response.body()
+                route.fulfill(status=200, content_type="text/html", body=RECEIVED_PAGE)
+            else:
+                route.fulfill(response=response)
+        except Exception:
+            try:
+                route.continue_()  # never leave the page waiting on a request we dropped
+            except Exception:
+                pass  # already settled: nothing to do
 
     context.route("**/*", handle)
     try:
@@ -132,7 +149,8 @@ def capture_file(context, page, kind: str, click: Callable[[], None]) -> bytes:
         while "body" not in captured and time.monotonic() < deadline:
             page.wait_for_timeout(500)
     finally:
-        context.unroute("**/*", handle)
+        # ignoreErrors: handlers still running for in-flight requests can't fail the next step.
+        context.unroute_all(behavior="ignoreErrors")
     if "body" not in captured:
         raise ConnectError(f"{kind}_not_received")
     return captured["body"]
@@ -233,15 +251,95 @@ def settle(page) -> None:
         pass
 
 
-def click_nav(page, name: str, *, exact: bool = False, role: str = "link") -> None:
-    """Click a menu link and wait for its page.
+def _visible(where, role: str, name: str, exact: bool):
+    return where.get_by_role(role, name=name, exact=exact).filter(visible=True).first
+
+
+def _child_frames(page) -> list:
+    return [frame for frame in page.frames if frame is not page.main_frame]
+
+
+def _other_role(role: str) -> str:
+    return "button" if role == "link" else "link"
+
+
+def find_fallback(page, name: str, exact: bool, role: str):
+    """The target wasn't a visible `role` on the page. Is it there as the other role, or in a
+    frame? Returns (locator, which) for the first visible match, or None. Counts only."""
+    other = _other_role(role)
+    candidates = [(page, other, f"as_{other}")]
+    for frame in _child_frames(page):
+        candidates += [(frame, role, "in_frame"), (frame, other, f"in_frame_as_{other}")]
+    for where, as_role, which in candidates:
+        locator = _visible(where, as_role, name, exact)
+        if locator.count():
+            return locator, which
+    return None
+
+
+def missing_reason(page, name: str, exact: bool, role: str) -> str:
+    """A fixed code saying why nothing could be clicked. Counts only, never page text."""
+    places = [page, *_child_frames(page)]
+    if any(where.get_by_role(role, name=name, exact=exact).count() for where in places):
+        return f"{role}_hidden"  # on the page, but in a collapsed or hidden part
+    if any(where.get_by_text(name, exact=exact).filter(visible=True).count() for where in places):
+        return "text_not_clickable"  # the words are shown, but not as a link or button
+    return f"{role}_not_found"
+
+
+def _path(url: str) -> str:
+    return urlparse(url or "").path.lower().rstrip("/")
+
+
+def prefer_under_current_page(page, name: str, exact: bool, role: str):
+    """Among the visible matches, the first whose link goes below the page we are on.
+
+    Some accounts (student workers, staff) have a top-menu "Academics" tab next to "Student".
+    It comes first on the page, so "click Student, then Academics" opened that general
+    Academics page (classroom lookup, majors list) instead of the Academics page inside
+    Student. The page URL and hrefs are only compared here in memory, never stored.
+    Returns None when no match is below this page, so the caller keeps its first match.
+    """
+    here = _path(page.url)
+    if not here:
+        return None
+    matches = page.get_by_role(role, name=name, exact=exact).filter(visible=True)
+    for i in range(matches.count()):
+        item = matches.nth(i)
+        target = _path(item.get_attribute("href") or "")
+        if target.startswith(here + "/"):
+            return item
+    return None
+
+
+def click_nav(page, name: str, *, exact: bool = False, role: str = "link",
+              under_current_page: bool = False) -> None:
+    """Click a menu link (or button) and wait for its page.
 
     mySAU pages carry the same menu more than once (a desktop menu and a hidden mobile one,
     or the same link in two places), so click the first visible match. A click on a page
     that is still loading can fail on its own; let it settle and try once more.
+
+    If no visible match shows up within NAV_WAIT_MS, try the same name as the other role
+    (link/button) and inside frames, since one student's mySAU page can differ from the one
+    the steps were recorded on. If nothing fits, fail with a fixed reason code
+    (link_not_found, link_hidden, text_not_clickable) instead of a bare timeout.
     """
-    link = page.get_by_role(role, name=name, exact=exact).filter(visible=True).first
+    link = _visible(page, role, name, exact)
     settle(page)
+    try:
+        link.wait_for(state="visible", timeout=NAV_WAIT_MS)
+    except Exception as error:
+        if type(error).__name__ != "TimeoutError":
+            raise
+        found = find_fallback(page, name, exact, role)
+        if found is None:
+            raise ConnectError(missing_reason(page, name, exact, role)) from None
+        link, which = found
+        log.info("mySAU: %r was not a visible %s; clicked it %s", name, role, which)
+    else:
+        if under_current_page:
+            link = prefer_under_current_page(page, name, exact, role) or link
     try:
         link.click()
     except Exception as error:
@@ -260,11 +358,11 @@ def export_audit(context, page, mark: Mark = lambda _: None) -> bytes:
         mark("student_link")
         click_nav(page, "Student", exact=True)
         mark("academics_link")
-        click_nav(page, "Academics")
+        click_nav(page, "Academics", under_current_page=True)  # Student's own, not the top menu's
         mark("view_all_details_link")
         click_nav(page, "View All Details")
         mark("recalculate_button")
-        page.get_by_role("button", name="Recalculate Student Progress").click()
+        click_nav(page, "Recalculate Student Progress", role="button")
         try:  # recalculation reloads the page; wait for it to settle
             page.wait_for_load_state("networkidle", timeout=RECALCULATE_TIMEOUT_MS)
         except Exception:
