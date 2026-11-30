@@ -16,7 +16,11 @@ What is kept:
 - students: name ("First Last"), major, catalog_year, classification, has_hold, total hours
   earned / needed.
 - completed_courses (source 'audit'): code, grade, credits, term, status, requirement_name
-  (None for "Nonapplied Coursework").
+  (None for "Nonapplied Coursework"). "In Progress" lines are kept for the current term only
+  (Nov 30): the audit also lists the next term's registration in the same yellow, e.g.
+  "(2.00 In Progress AY 2026-2027 - Spring)" next to Fall's lines. The current term is the
+  earliest In Progress term on the audit; later ones are skipped for now (no status for
+  "registered" yet) and only counted in ParsedAudit.later_term_skipped.
 - student_requirements: every requirement block, met or not, across all pages. Block
   headers repeat at the top of each page; repeats are merged.
 """
@@ -67,6 +71,22 @@ IN_PROGRESS = re.compile(
 CUMULATIVE_IN_PROGRESS = re.compile(
     rf"^Section {CODE} is currently in progress \((?P<credits>\d+\.\d{{2}}) in (?P<term>[^)]+)\)$"
 )
+# The term of an In Progress line: "AY 2026-2027 - Fall". An academic year runs Fall, Spring,
+# Summer, so AY 2026-2027 Fall is Fall 2026 and its Spring and Summer are in 2027.
+AY_TERM = re.compile(r"(?:AY\s*)?(?P<start>\d{4})\s*-\s*\d{4}\s*-\s*(?P<season>Fall|Spring|Summer)\b", re.IGNORECASE)
+SEASON_ORDER = {"spring": 0, "summer": 1, "fall": 2}
+
+
+def term_order(term: str | None) -> tuple[int, int] | None:
+    """(calendar year, season) for sorting, or None when the term isn't in the AY form."""
+    match = AY_TERM.search(term or "")
+    if not match:
+        return None
+    season = match["season"].lower()
+    year = int(match["start"]) + (0 if season == "fall" else 1)
+    return year, SEASON_ORDER[season]
+
+
 CUMULATIVE_TRACKER = re.compile(r"Earned:\s*\d+(?:\.\d+)? hours\s*/\s*\d+ count")
 NEEDED = re.compile(rf"^{CODE}\s+(?P<title>[A-Za-z].*)$")
 EQUIVALENT = re.compile(r"\(?\b([A-Z]{2,4}) ?(\d{4}[A-Z]?)\)?$")
@@ -123,6 +143,7 @@ class ParsedAudit:
     courses: list[AuditCourse] = field(default_factory=list)
     requirements: list[AuditRequirement] = field(default_factory=list)
     unparsed_lines: int = 0  # counted, never logged
+    later_term_skipped: int = 0  # In Progress lines for a term after the current one (Nov 30)
 
 
 def _strip_gpa(text: str) -> str:
@@ -358,8 +379,29 @@ def parse_lines(lines: list[AuditLine]) -> ParsedAudit:
             requirement.hours_required = Decimal(match[1])
         requirement.notes.append(text)
 
+    _keep_current_term(result)
     _finish(result)
     return result
+
+
+def _keep_current_term(result: ParsedAudit) -> None:
+    """Drop In Progress courses of a term after the current (earliest In Progress) one.
+
+    A line whose term can't be read is kept, so an unfamiliar format never loses enrollment.
+    """
+    known = [order for course in result.courses
+             if course.status == "in_progress" and (order := term_order(course.term)) is not None]
+    if not known:
+        return
+    current = min(known)
+    kept = []
+    for course in result.courses:
+        order = term_order(course.term) if course.status == "in_progress" else None
+        if order is not None and order > current:
+            result.later_term_skipped += 1
+            continue
+        kept.append(course)
+    result.courses = kept
 
 
 def _finish(result: ParsedAudit) -> None:

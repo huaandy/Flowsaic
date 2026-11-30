@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.mysau.audit_parser import AuditLine, first_and_last, parse_lines
+from app.mysau.audit_parser import AuditLine, first_and_last, parse_lines, term_order
 
 # One line per audit line: "indent | flags | text". Flags: B = on a shaded header bar,
 # M / X / P = met / not met / in progress icon beside the line.
@@ -226,6 +226,68 @@ def test_course_lines():
     cumulative = courses[("ZOO 3903", "UL Zoology Electives")]
     assert cumulative.status == "in_progress"
     assert ("ZOO 4932", "Zoology") not in courses  # needed, not taken
+
+
+# Next term's registration shows in the same yellow "In Progress" as this term's courses
+# (Nov 30). Only the current term (the earliest In Progress one) counts; later ones are skipped.
+SPRING_UNICORN = "20 | P | ZOO-4143-001 Unicorn Studies (3.00 In Progress AY 2026-2027 - Fall)"
+SPRING_LINES = SPRING_UNICORN + """
+20 | P | ZOO-4932-001 Senior Project II (2.00 In Progress AY 2026-2027 - Spring)"""
+SPRING_CALCULUS = "30 |   | - MATH 4233 Data Science"
+
+
+def lines_with(*swaps: tuple[str, str]) -> list[AuditLine]:
+    global FAKE_AUDIT
+    original = FAKE_AUDIT
+    try:
+        for old, new in swaps:
+            assert FAKE_AUDIT.count(old) == 1
+            FAKE_AUDIT = FAKE_AUDIT.replace(old, new)
+        return fake_lines()
+    finally:
+        FAKE_AUDIT = original
+
+
+def test_next_terms_registration_is_not_current_enrollment():
+    parsed = parse_lines(lines_with(
+        (SPRING_UNICORN, SPRING_LINES),
+        (SPRING_CALCULUS, SPRING_CALCULUS + "\n30 | P | MATH-1545-001 Calculus II (5.00 In Progress AY 2026-2027 - Spring)"),
+    ))
+    in_progress = {c.course_code: c.term for c in parsed.courses if c.status == "in_progress"}
+    assert in_progress == {"ZOO 4143": "AY 2026-2027 - Fall", "ZOO 3903": "AY 2026-2027 - Fall"}
+    assert parsed.later_term_skipped == 2
+    reqs = requirements(parsed)
+    assert reqs["Zoology"].status == "in_progress"  # Unicorn Studies is under way this term
+    assert reqs["Select 3-5 hours:"].status == "not_met"  # only a Spring registration there
+    assert "ZOO 4932" in reqs["Zoology"].course_options  # still needed
+
+
+def test_once_fall_is_graded_spring_is_the_current_term():
+    parsed = parse_lines(lines_with(
+        (SPRING_UNICORN, "20 | M | ZOO-4143-001 Unicorn Studies A 3.00 2026 1S\n"
+                         "20 | P | ZOO-4932-001 Senior Project II (2.00 In Progress AY 2026-2027 - Spring)"),
+        ("30 | P | Section ZOO-3903-001 is currently in progress (3.00 in AY 2026-2027 - Fall)",
+         "30 | P | Section ZOO-3903-001 is currently in progress (3.00 in AY 2026-2027 - Spring)"),
+    ))
+    in_progress = {c.course_code for c in parsed.courses if c.status == "in_progress"}
+    assert in_progress == {"ZOO 4932", "ZOO 3903"} and parsed.later_term_skipped == 0
+
+
+def test_an_in_progress_term_in_another_format_is_kept():
+    parsed = parse_lines(lines_with(
+        (SPRING_UNICORN, SPRING_UNICORN + "\n20 | P | ZOO-4932-001 Senior Project II (2.00 In Progress Spring Session 2)"),
+    ))
+    assert "ZOO 4932" in {c.course_code for c in parsed.courses if c.status == "in_progress"}
+    assert parsed.later_term_skipped == 0
+
+
+@pytest.mark.parametrize("term, expected", [
+    ("AY 2026-2027 - Fall", (2026, 2)), ("AY 2026-2027 - Spring", (2027, 0)),
+    ("AY 2026-2027 - Summer", (2027, 1)), ("ay 2027-2028 - fall", (2027, 2)),
+    ("2026 1S", None), (None, None),
+])
+def test_term_order(term, expected):
+    assert term_order(term) == expected
 
 
 def test_nonapplied_coursework_has_no_requirement():
