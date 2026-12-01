@@ -17,7 +17,14 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db import SessionLocal
-from app.embeddings import chunk_content, document_prompt, embed_texts, get_client, is_daily_quota
+from app.embeddings import (
+    SCRIPT_TIMEOUT_SECONDS,
+    chunk_content,
+    document_prompt,
+    embed_texts,
+    get_client,
+    is_daily_quota,
+)
 from app.models import Course, DocChunk
 
 SOURCE_TYPE = "course"
@@ -67,7 +74,9 @@ def embed_changed_courses(log: Callable[[str], None] = lambda _message: None) ->
         result.total_chunks = len(stored)
         return result
 
-    client = get_client()  # only needs GEMINI_API_KEY when something changed
+    # Only needs GEMINI_API_KEY when something changed. A batch job: long timeout, and embed_texts
+    # does its own long waiting on rate limits, so the SDK doesn't retry on top of it.
+    client = get_client(SCRIPT_TIMEOUT_SECONDS, retry=False)
     for start in range(0, len(todo), BATCH_SIZE):
         batch = todo[start : start + BATCH_SIZE]
         try:

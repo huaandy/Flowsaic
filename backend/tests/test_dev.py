@@ -63,6 +63,7 @@ def gemini(monkeypatch):
     fake = FakeGemini()
     app.dependency_overrides[get_db] = lambda: None
     app.dependency_overrides[dev.get_genai_client] = lambda: fake
+    app.dependency_overrides[dev.dev_access] = lambda: None  # signed in (tested in test_dev_access.py)
     fake.search_queries = []
 
     def fake_search(session, client, query):

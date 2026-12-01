@@ -10,8 +10,9 @@ Two things are specific to gemini-embedding-2 (Google's embeddings docs, checked
 Only course text and the search query are sent. Never student names, emails or IDs.
 """
 
+import importlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from google import genai
 from google.genai import errors, types
@@ -23,6 +24,32 @@ RETRY_CODES = {429, 500, 502, 503, 504}  # rate limit or a temporary server prob
 # Seconds to wait before each retry. The free tier allows roughly 100 texts a minute and
 # sometimes needs several minutes to clear, so the later waits are long.
 RETRY_WAITS = [15, 30, 60, 60, 60, 120, 120, 120]
+
+# Web requests (Flow, search, Auto-generate) must never hang: one Gemini call gives up after this
+# long (audit C1; the SDK's own default is no timeout at all). Scripts pass a longer one.
+REQUEST_TIMEOUT_SECONDS = 30.0
+SCRIPT_TIMEOUT_SECONDS = 300.0
+# Short exponential backoff on 429/5xx for web requests: 1 s, then 2 s (with jitter), 3 tries in all.
+# Long waits like RETRY_WAITS belong in scripts only (audit H1).
+REQUEST_RETRY = types.HttpRetryOptions(attempts=3, initial_delay=1.0, max_delay=4.0, exp_base=2.0, jitter=0.5,
+                                       http_status_codes=sorted(RETRY_CODES))
+
+
+def _transport_errors() -> tuple[type[BaseException], ...]:
+    """The HTTP library's base error. With no network the SDK raises httpx2.ConnectError or
+    ReadTimeout, which are NOT errors.APIError (audit C2, checked Nov 30). google-genai 3.x uses
+    httpx2; older releases used httpx, so both are caught when installed."""
+    found: list[type[BaseException]] = [TimeoutError, ConnectionError]
+    for module in ("httpx2", "httpx"):
+        try:
+            found.append(importlib.import_module(module).HTTPError)
+        except (ImportError, AttributeError):
+            continue
+    return tuple(found)
+
+
+# Everything a Gemini call can raise when Gemini is down, slow, rate-limited or unreachable.
+GEMINI_ERRORS: tuple[type[BaseException], ...] = (errors.APIError, *_transport_errors())
 
 
 def chunk_content(code: str, title: str, description: str) -> str:
@@ -40,7 +67,9 @@ def query_prompt(query: str) -> str:
     return f"task: search result | query: {query}"
 
 
-def get_client() -> genai.Client:
+def get_client(timeout_seconds: float | None = REQUEST_TIMEOUT_SECONDS, *, retry: bool = True) -> genai.Client:
+    """A Gemini client. Defaults suit a web request (30 s per call, short backoff); scripts pass
+    timeout_seconds=SCRIPT_TIMEOUT_SECONDS and retry=False because they do their own waiting."""
     settings = get_settings()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY is not set in backend/.env")
@@ -49,7 +78,11 @@ def get_client() -> genai.Client:
             f"EMBEDDING_DIM is {settings.embedding_dim} but doc_chunks.embedding is "
             f"vector({EMBEDDING_DIM}). Changing it needs a migration and a full re-embed."
         )
-    return genai.Client(api_key=settings.gemini_api_key)
+    options = types.HttpOptions(
+        timeout=int(timeout_seconds * 1000) if timeout_seconds else None,  # the SDK takes milliseconds
+        retry_options=REQUEST_RETRY if retry else None,
+    )
+    return genai.Client(api_key=settings.gemini_api_key, http_options=options)
 
 
 def is_daily_quota(error: errors.APIError) -> bool:
@@ -71,24 +104,27 @@ def embed_texts(
     *,
     sleep: Callable[[float], None] = time.sleep,
     log: Callable[[str], None] = print,
+    waits: Sequence[float] = RETRY_WAITS,
 ) -> list[list[float]]:
-    """Embed each text separately in one request. Retries on rate limits and server errors."""
+    """Embed each text separately in one request. Retries on rate limits and server errors,
+    waiting `waits` seconds before each retry. Web requests pass waits=() so a 429 fails fast
+    and the caller falls back to text search (audit H1); scripts keep the long waits."""
     settings = get_settings()
     contents = [types.Content(parts=[types.Part.from_text(text=text)]) for text in texts]
     config = types.EmbedContentConfig(output_dimensionality=EMBEDDING_DIM)
 
-    for attempt in range(len(RETRY_WAITS) + 1):
+    for attempt in range(len(waits) + 1):
         try:
             response = client.models.embed_content(
                 model=settings.embedding_model, contents=contents, config=config
             )
             break
         except errors.APIError as error:
-            out_of_retries = attempt == len(RETRY_WAITS)
+            out_of_retries = attempt == len(waits)
             if error.code not in RETRY_CODES or out_of_retries or is_daily_quota(error):
                 raise
-            wait = RETRY_WAITS[attempt]
-            log(f"  Gemini returned {error.code} {error.status}; waiting {wait}s (retry {attempt + 1} of {len(RETRY_WAITS)})")
+            wait = waits[attempt]
+            log(f"  Gemini returned {error.code} {error.status}; waiting {wait}s (retry {attempt + 1} of {len(waits)})")
             sleep(wait)
 
     vectors = [list(embedding.values) for embedding in response.embeddings or []]

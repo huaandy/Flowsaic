@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # The default is the React dev server (Vite, port 8443). Never "*" (ground rule 9).
     frontend_origins: str = "http://localhost:8443,http://127.0.0.1:8443"
 
+    # The backend's developer pages (/dev, /dev/lab). On for teammates; set DEV_PAGES=false for
+    # the demo so nothing but the product answers. Even when on, their data needs a sign-in.
+    dev_pages: bool = True
+
     @property
     def cors_origins(self) -> list[str]:
         """frontend_origins as a list. A "*" entry is dropped: credentials need exact origins."""

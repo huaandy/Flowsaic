@@ -36,7 +36,7 @@ from app.advisor import (
     split_quick_replies,
 )
 from app.config import get_settings
-from app.embeddings import get_client
+from app.embeddings import GEMINI_ERRORS, get_client
 from app.checker import SectionInfo
 
 log = logging.getLogger(__name__)
@@ -189,7 +189,7 @@ def explain(data: AdvisorData, sections: list[SectionInfo], check: dict, request
                 raise
             response = client.models.generate_content(
                 model=model, contents=contents, config=types.GenerateContentConfig(system_instruction=system, temperature=0.4))
-    except errors.APIError as error:
+    except GEMINI_ERRORS as error:  # incl. no network: the template sentence is used (audit C2)
         log.warning("suggest: explanation skipped (%s)", type(error).__name__)
         return None
     text, _ = split_quick_replies((response.text or "").strip())  # the form has no quick replies

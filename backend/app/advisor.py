@@ -17,13 +17,14 @@ first name itself; a {first_name} it writes anyway (older memory did) is still f
 
 import json
 import re
+import time as clock_time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import time
 
 from google import genai
-from google.genai import errors, types
+from google.genai import types
 from sqlalchemy import select
 
 from app import checker, progress, solver
@@ -32,13 +33,16 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.demo_seed import PLACEHOLDER_EMAILS, PLACEHOLDER_NAMES
 from app.course_search import search_courses
-from app.embeddings import get_client
+from app.embeddings import GEMINI_ERRORS, get_client
 from app.models import Course, Student, Term
 from app.routers import planning
 from app.normalize import COURSE_CODE_RE
 from app.progress import missing_prereqs
 
 MAX_STEPS = 10  # model calls per message (tool rounds + the final answer)
+# Past this many seconds Flow stops calling tools and answers with what it has, so one message
+# can't run on for minutes even when every call is slow (audit C1). Each call also times out at 30 s.
+DEADLINE_SECONDS = 60.0
 WRAP_UP = ("(Flowsaic: two tool steps left. If you have a good schedule, call propose_schedule now; "
            "then answer the student.)")
 ANSWER_NOW = "(Flowsaic: answer the student now in plain text, using what you already found.)"
@@ -320,6 +324,18 @@ def _clock(value: str | None) -> time | None:
     return time(int(match[1]), int(match[2]))
 
 
+def _lunch_block(lunch) -> solver.Block | None:
+    """Gemini's lunch argument as a block. Anything but {start, end} is refused as a tool error
+    (a string here used to crash the whole reply: audit L2)."""
+    if not lunch:
+        return None
+    if not isinstance(lunch, dict):
+        raise ValueError("lunch must be an object like {\"start\": \"11:30\", \"end\": \"12:30\"}")
+    if not (lunch.get("start") and lunch.get("end")):
+        return None
+    return solver.Block("MTWRF", _clock(lunch["start"]), _clock(lunch["end"]))
+
+
 def _code(raw: str) -> str:
     code = " ".join(str(raw).upper().split())
     if not COURSE_CODE_RE.fullmatch(code):
@@ -440,7 +456,7 @@ class AdvisorTools:
             return {"results": [], "note": "nothing to search: the student has no courses they can take listed"}
         try:
             results = self.data.search(query, codes)
-        except (errors.APIError, RuntimeError):
+        except (*GEMINI_ERRORS, RuntimeError):  # incl. no network: Flow carries on without search
             return {"error": "course search is unavailable right now; use get_course or the record instead"}
         can = {c["code"]: c for c in self.data.progress["can_take"]}
         for r in results:
@@ -496,7 +512,7 @@ class AdvisorTools:
             avoid_instructors=list(avoid_instructors or []), preferred_instructors=list(preferred_instructors or []),
             preferred_time=preferred_time if preferred_time in ("morning", "midday", "afternoon", "evening") else None,
             preferred_days=re.sub(r"[^MTWRF]", "", str(preferred_days or "").upper()),
-            lunch=solver.Block("MTWRF", _clock(lunch["start"]), _clock(lunch["end"])) if lunch and lunch.get("start") and lunch.get("end") else None,
+            lunch=_lunch_block(lunch),
             open_seats_only=bool(open_seats_only), allow_online=allow_online is not False,
             min_credits=float(min_credits) if min_credits is not None else None,
             max_credits=float(max_credits) if max_credits is not None else 18.0,
@@ -570,9 +586,11 @@ def _finished_with_proposal(calls, results: list[dict]) -> bool:
     )
 
 
-def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, model: str) -> dict:
+def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, model: str,
+             now=clock_time.monotonic, deadline_seconds: float = DEADLINE_SECONDS) -> dict:
     """One student message -> Flow's reply, the schedules it proposed, and memory for the next turn."""
     tools = AdvisorTools(data)
+    deadline = now() + deadline_seconds
     system = FLOW_INSTRUCTIONS + "\n\n" + build_student_record(data)
     config = types.GenerateContentConfig(
         system_instruction=system, tools=[TOOLS], temperature=0.4,
@@ -588,7 +606,8 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
     text = ""
     try:
         for step in range(MAX_STEPS):
-            last = step == MAX_STEPS - 1
+            # The last step, or out of time: no tools, so this call writes the answer.
+            last = step == MAX_STEPS - 1 or now() > deadline
             response = client.models.generate_content(model=model, contents=contents,
                                                       config=final_config if last else config)
             calls = [] if last else (response.function_calls or [])
@@ -609,11 +628,11 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
             if step == MAX_STEPS - 3:
                 parts.append(types.Part.from_text(text=WRAP_UP))
             contents.append(types.Content(role="user", parts=parts))
-        if not text:
+        if not text and now() <= deadline:
             # One more try, plainly asking for an answer (the model sometimes stops without text).
             contents.append(types.Content(role="user", parts=[types.Part.from_text(text=ANSWER_NOW)]))
             text = (client.models.generate_content(model=model, contents=contents, config=final_config).text or "").strip()
-    except errors.APIError:
+    except GEMINI_ERRORS:  # down, rate-limited, timed out or no network (httpx errors aren't APIError)
         raise AdvisorUnavailable("ai_unavailable") from None
 
     text, suggestions = split_quick_replies(re.sub(r"\[Quick replies offered:[^\]\n]*\]", "", text))
@@ -757,6 +776,6 @@ def advise(student_id: uuid.UUID, message: str, history: list[dict]) -> dict:
     try:
         data = load_advisor_data(student_id, client)
         return run_flow(data, message, history, client=client, model=settings.gemini_model)
-    except errors.APIError:
+    except GEMINI_ERRORS:
         raise AdvisorUnavailable("ai_unavailable") from None
 

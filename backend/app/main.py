@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import logging
 
@@ -91,6 +92,24 @@ def invalid_request(request: Request, exc: RequestValidationError) -> JSONRespon
 @app.exception_handler(ApiError)
 def api_error(request: Request, exc: ApiError) -> JSONResponse:
     return JSONResponse(status_code=exc.status_code, content={"error": exc.code})
+
+
+HTTP_ERROR_CODES = {404: "not_found", 405: "method_not_allowed"}
+
+
+@app.exception_handler(StarletteHTTPException)
+def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    """Unknown routes and wrong methods get { "error": code } too, not FastAPI's { "detail" } (audit M5)."""
+    code = HTTP_ERROR_CODES.get(exc.status_code, "request_failed")
+    return JSONResponse(status_code=exc.status_code, content={"error": code}, headers=getattr(exc, "headers", None))
+
+
+@app.exception_handler(Exception)
+def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    """Last resort: a bug becomes { "error": "server_error" }, never a stack trace or plain text
+    in the UI (audit M5). Logged by type and route only: the message could quote student data."""
+    log.error("unexpected %s on %s %s", type(exc).__name__, request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"error": "server_error"})
 
 
 # Prototype pages served by the backend (not Andy's React front end): sign in at /, then
