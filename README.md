@@ -110,3 +110,11 @@ Find the message you saw below and follow its steps. After a fix, double-click t
 Everything else (architecture, rules for AI assistants, the API, data loading, decisions) is in [AGENTS.md](AGENTS.md). Live API docs are at http://127.0.0.1:8000/docs while Flowsaic runs.
 
 Editing the code? Run `start.cmd -Dev`: the backend restarts whenever you save a `.py` file, and the website runs in its own minimized window. Plain `start.cmd` never restarts by itself, so a running Connect mySAU is never cut off. Don't save `.py` files during a connect in `-Dev` mode.
+
+### Tests
+
+Double-click **`test.cmd`** (or run `./test.sh` on Mac/Linux) to run every test: the backend (pytest), the front end (Vitest and the type check) and the end-to-end browser tests (Playwright, in Edge on Windows). Docker must be running. The browser tests start Flowsaic themselves if it isn't running. `test.cmd -NoE2E` skips the browser tests. Each part on its own:
+
+- Backend: `uv run pytest` in `backend/`. The database tests use their own `flowsaic_test` database, never your real one, and are skipped when Docker is off.
+- Front end: `npm test` and `npm run typecheck` in `frontend/`.
+- Browser tests: `npm run test:e2e` in `frontend/`. They only sign in and look around, so your demo data isn't changed.

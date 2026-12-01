@@ -1,0 +1,147 @@
+# Flowsaic — Pre-Demo Audit (Phase 1)
+
+Written Nov 30, 2026 on branch `backend/final-pre-demo` (from `main` at `a4f32ce`). Nothing has been fixed yet: this audit comes first, and fixes wait for Victor's OK.
+
+**Baseline:** `uv run pytest` passes **458 tests in 7 s**. The tests use mocks and never touch the real database or Gemini. The front end has no test runner yet (only `tsc --noEmit` through `npm run build`), and there are no E2E tests.
+
+---
+
+## 1. Architecture
+
+```
+Browser (React 19 + Vite, localhost:8443)
+   │  /api/*  (Vite proxy strips /api; one origin, so the session cookie just works)
+   ▼
+FastAPI (127.0.0.1:8000, backend/app/main.py) ── 40 routes in 10 routers
+   ├─ auth.py           in-memory sessions, HttpOnly cookie, prototype login (users 1–5, no password check)
+   ├─ checker.py        THE validity judge (time_overlap, missing_prereq, duplicate_course, commitment_* …)
+   ├─ solver.py         section combinations under hard/soft constraints
+   ├─ progress.py       degree progress tree + "can take" (audit if connected, else public degree map)
+   ├─ advisor.py        Flow: Gemini tool loop (≤10 calls/message), 7 tools, all scoped to the student
+   ├─ suggest.py        Auto-generate: code builds the schedule, one Gemini call explains it
+   ├─ course_search.py  RAG (pgvector cosine, top 8) + code/title text match
+   ├─ schedule_pdf.py   advisor PDF via headless Chromium
+   ├─ mysau/            headed Playwright connect → sections CSV + audit PDF, captured in memory
+   └─ catalog/          public scrapers (course pages, degree maps), polite HTTP client
+   ▼
+Postgres 17 + pgvector (Docker, 127.0.0.1:5433)  ── 18 tables, Alembic 0001–0004
+Gemini (google-genai): gemini-3.8-flash for chat, gemini-embedding-2 @768 for RAG
+```
+
+### Main data flows
+
+1. **Login:** `POST /auth/login` → `login_email` maps 1–5 to the demo emails → random token in `_sessions` (process memory) → `flowsaic_session` cookie. Every `/me`, `/schedules` and `/ai` route uses `current_student_id`, and every query filters on that `student_id`.
+2. **Retrieval:** public data is loaded ahead of time: `scrape_course_info.py` (saved catalog text), then `scrape_degree_maps.py --offline`. Live data: **Connect mySAU** (`POST /me/connect-mysau`) opens a headed Chromium on the laptop; the student signs in (Microsoft + Duo); `connect.py` exports the course schedule CSV and the audit PDF from network responses, in memory only. `run.py` then calls `sections_import` and `audit_parser` → `audit_store`. Progress goes to `refresh_runs`, and the front end polls `GET /data/refresh/{id}`.
+3. **DB:** `sections` keep `active` (never deleted); `completed_courses` (`source` = audit/manual); `student_requirements` (the audit); `doc_chunks` (1,868 embedded descriptions).
+4. **RAG:** `search_courses` embeds the query (`task: search result | query: …`), takes the cosine top 8 and filters to eligible codes first. RAG only ranks; SQL decides eligibility.
+5. **Flow:** `POST /ai/advisor {message, history}` → `load_advisor_data` (progress, checker context, preferences) → the system prompt is `FLOW_INSTRUCTIONS` + the STUDENT RECORD (first name, courses, requirements, commitments by category only) → Gemini function calling: `get_course`, `find_courses`, `get_sections`, `check_schedule`, `find_schedules`, `propose_schedule` (which runs the checker) → `{reply, memory, proposals, suggestions}`.
+6. **Schedule save:** the student clicks Save → `POST /schedules` → `run_check` → 422 `schedule_has_conflicts`, or else the schedule is saved → `GET /schedules/{id}` re-runs the checker on its active sections.
+
+---
+
+## 2. Findings, ranked
+
+Severity is about **the Dec 7 demo**: what can go wrong in front of SAU staff and students.
+
+### Critical
+
+**C1. No Gemini timeout: Flow can hang forever.** `get_client()` ([embeddings.py:52](backend/app/embeddings.py:52)) builds `genai.Client` with no `http_options`. I checked the SDK default: `timeout=None`. A stalled connection on campus Wi-Fi leaves the Flow request (and its worker thread) waiting with no end. Flow also makes up to 10 calls per message, so the worst case has no limit.
+
+**C2. When the network is down, Flow and Auto-generate return a raw 500 instead of a friendly message.** Verified: with no network the SDK raises `httpx.ConnectError`, not `errors.APIError`. Flow catches only `APIError` ([advisor.py:616](backend/app/advisor.py:616), [:760](backend/app/advisor.py:760)), so the student gets "Internal Server Error", and the front end's toast tells them to restart `start.cmd`, which is the wrong advice. Auto-generate is documented to "work offline too", but `explain()` also catches only `APIError` ([suggest.py:192](backend/app/suggest.py:192)), so with no Wi-Fi it fails completely instead of falling back to its template sentence.
+
+### High
+
+**H1. A rate-limited embedding call blocks a web request for up to ~10 minutes.** `embed_texts` retries 429/5xx with `RETRY_WAITS = [15, 30, 60, 60, 60, 120, 120, 120]` ([embeddings.py:25](backend/app/embeddings.py:25)). Those waits are right for the offline embed script, but `search_courses` ([course_search.py:22](backend/app/course_search.py:22)) uses the same function inside requests: Flow's `find_courses`, the header search `GET /search` and Auto-generate's notes boost. One 429 during the demo freezes that request for minutes before its fallback runs.
+
+**H2. `/dev/*` is unauthenticated and can read every table.** `GET /dev/tables/{name}` ([dev.py:220](backend/app/routers/dev.py:220)) pages through any table, including `students` (names, emails, `has_hold`), `completed_courses` (grades), `student_requirements` (user 4 keeps a **real** audit and real name), `calendar_events` and `student_settings` (photos). It is reachable without signing in at `localhost:8443/api/dev/tables/students`. The backend binds to 127.0.0.1, so the exposure is limited to the laptop. On a laptop passed around at a demo, though, the risk is real.
+
+**H3. Nothing limits Flow's cost or how often it can be called.** No per-user rate limit and no `max_output_tokens`. Input is capped (message 2,000 characters; history 20 turns × 6,000 characters, so ~120k characters can be resent on every call), but every message can trigger 10 model calls.
+
+**H4. Course codes in Flow's text are never checked.** Schedule cards are checked (`propose_schedule` runs the checker, and labels must resolve), but a course code Flow writes in prose ("you could also take CSCI 4999") goes to the student unverified. That is the remaining path for hallucinations.
+
+### Medium
+
+**M1. Scraped text reaches Gemini without delimiters.** `get_course` returns `description[:900]` ([advisor.py:407](backend/app/advisor.py:407)) and `find_courses` returns descriptions, both as plain tool output. The source is SAU's own catalog, so the real-world risk is low, but nothing marks that text as data rather than instructions.
+
+**M2. Flow trusts the history the client sends.** The client sends `history` with `assistant` turns (`memory`). A student can forge an earlier Flow turn. The blast radius is only their own session, because all tools are scoped to them, but it makes jailbreaks easier.
+
+**M3. The mock Advisor Dashboard shows "Approve schedule" → "Approved".** ([App.tsx:393](frontend/src/App.tsx:393)) In front of SAU staff this looks like Flowsaic approves schedules, which contradicts "Flow never claims a schedule is officially approved". It is labelled "(preview)", but only in small text.
+
+**M4. User 4 holds a real person's audit and name.** Because there is no password check, anyone at the demo laptop can sign in as 4. Run `seed_demo.py --clear-returning` before the demo unless a live connect is part of the script.
+
+**M5. Not every error uses the `{ "error": code }` shape.** Unknown routes return FastAPI's `{"detail": "Not Found"}`, and any uncaught exception returns plain-text "Internal Server Error". The front end maps both to generic text, so no stack trace leaks, but they break ground rule 6.
+
+**M6. Sessions never expire** until the server restarts. This is acceptable for the prototype; noted for semester 2.
+
+### Low
+
+- **L1.** `GET /data/refresh/{id}` and `POST /connect/mysau` need no session. A run row exposes `student_id` and our own error code; cross-site POSTs are blocked by the JSON preflight.
+- **L2.** In `tool_find_schedules`, `lunch` that isn't an object (e.g., Gemini sends a string) raises `AttributeError`, which `AdvisorTools.call` doesn't catch, so Flow returns a 500. A rare model output.
+- **L3.** `ScheduleSection.section_id` and `Section.course_id` are `ON DELETE CASCADE`. Loaders never delete courses today, but a manual delete would silently empty saved schedules.
+- **L4.** Guardrail events (topic redirects, crisis replies) aren't logged anywhere. Nothing exists to log yet.
+
+### Checked and fine
+
+- **Student scoping:** every `/me`, `/schedules`, `/me/events` and Flow tool query filters on the session's `student_id`. Another student's schedule or event returns 404.
+- **Conflict rules:** back-to-back classes are not a conflict (strict `<`). Online and TBA sections never overlap. A duplicate course is reported once rather than as an overlap. F and W grades aren't counted as passed. **Labs** are separate course codes in SAU's export (CHEM 1021 lab vs. CHEM 1023 lecture; I checked all 92 lab rows), so lecture + lab doesn't trip `duplicate_course`.
+- **Dropped sections:** `GET /schedules/{id}` returns inactive sections marked `active: false` and checks only active ones. The front end leaves them out of the draft with a toast.
+- **mySAU privacy:** fresh context, no storage_state, downloads refused, no tracing or screenshots, our own error codes only, and the browser is closed in `finally`.
+- **SQL:** parameterized throughout. The `/dev` table name is a dictionary lookup, never SQL text.
+- **Secrets:** `.env` is gitignored and `.env.example` exists. Validation errors hide input values.
+
+---
+
+## 3. Where the final prompt conflicts with AGENTS.md (needs a decision)
+
+| # | Prompt says | AGENTS.md / reality | My recommendation |
+| --- | --- | --- | --- |
+| D1 | Multi-tenancy tests: every query scoped by `institution_id` | No `institution_id` column exists. It's parked for semester 2, and adding it needs Aaron's migration plus a contract change | Test **student scoping** now (every query filters on the session's student). Keep `institution_id` parked |
+| D2 | Send the LLM **no names** | Nov 18 decision: Gemini gets the **first name** | Your call: keep the first name (current behavior) or pseudonymize it (Flow then says "you" instead of "Andy") |
+| D3 | SSE/streaming layer, Connect modal, Stop button, skeleton cards | `/frontend` is Andy's folder, and CLAUDE.md says to stay in `backend/`. Streaming is a contract change (new endpoint) | OK if you confirm. Add a new `POST /ai/advisor/stream` beside the existing endpoint (old one unchanged), and tell Andy and the group chat |
+| D4 | Phase 4: close the headed window after sign-in, hand the auth state to a **headless** context, skip re-login while the session is valid | AGENTS privacy rule: never keep `storage_state`. The current connect was tested live Nov 24. "Skip re-login" conflicts with "delete auth state when done" | **Highest break risk in the plan.** Moving Microsoft/Duo cookies to a new context may fail; it can only be verified with a real sign-in. Proposal: keep auth state in memory for the scrape only, delete it after, and drop "skip re-login" |
+| D5 | Connect steps: "Fetching course catalog… degree map… course descriptions… Building Flow's knowledge" | mySAU connect fetches only the **course schedule** and **degree audit**. Catalog descriptions and degree maps are public and loaded ahead of time; nothing is re-embedded per connect | Show the real steps ("Signed in → Exporting course schedule → Recalculating your degree audit → Saving"), as the prompt's "no fake progress" rule requires |
+| D6 | New test tooling | Front end: needs **new dev dependencies** (`vitest`, `@testing-library/react`, `jsdom`, `@playwright/test`). AGENTS: no new dependencies without asking | Approve those 4 dev-only packages? Backend needs nothing new (pytest, Playwright already installed) |
+| D7 | `scripts/reset_demo.py` restores a clean demo DB | Resets data (deletes saved schedules and events for users 1–3). AGENTS: ask before resetting tables | Build it as a wrapper around `seed_demo.py` + clearing users 1–3's schedules, with a confirm prompt. Never drops tables |
+| D8 | Phase 6 eval: 60+ prompts × v1 and v2 × iterations + LLM judge, real model | Real Gemini spend; one Flow message = 1–10 calls | Rough cost: ~60 × 2 × ~4 calls ≈ 500 calls per full run. OK to run 2–4 full runs? |
+| D9 | Scope: 7 phases | Demo is **Dec 7** (7 days). AGENTS: "if it isn't on the demo path, don't build it" | Do the C/H fixes and Phase 2 guardrails first (demo safety), then Phase 5 (demo mode), then 3/4/6. Phase 4 can be dropped without hurting the demo, since demo mode covers it |
+
+---
+
+## 4. Planned fixes (after your OK)
+
+| Fix | Files |
+| --- | --- |
+| C1 | 30 s per-call timeout on `genai.Client` (`HttpOptions(timeout=30_000)`), plus a whole-message deadline in Flow | `app/embeddings.py`, `app/advisor.py` |
+| C2 | Catch network and timeout errors (`httpx`) as well as `APIError` in Flow and `explain()`. Flow answers in its own voice; Auto-generate falls back to its template | `app/advisor.py`, `app/suggest.py` |
+| H1 | In-request embedding: no sleeps (fail fast, fall back to text search); keep the long waits for scripts only | `app/embeddings.py`, `app/course_search.py` |
+| H2 | `/dev/*` requires a signed-in session, and a `DEV_PAGES` setting (default on locally) can switch it off for the demo | `app/routers/dev.py`, `app/config.py` |
+| H3, H4, M1, M2 | Phase 2 guardrails (rate limit, token cap, code validation, data delimiters) | new `app/guardrails.py`, `app/advisor.py` |
+| M5 | Catch-all handlers: unknown route → `{"error": "not_found"}`; uncaught exception → `{"error": "server_error"}`, logged by type only | `app/main.py` |
+| L2 | Validate the `lunch` shape | `app/advisor.py` |
+| M3, M4 | Front end label / demo checklist; noted in `DEMO_RUNBOOK.md` | needs your call (Andy's page) |
+
+Phase 1 tests to add (backend, no new dependencies): the checker edge cases still missing (TBA mixed with timed sections, same course in two sections plus an overlap, empty schedule), schedule CRUD (several per term, edit, delete, a schedule whose section went inactive and then PUT), API basics (happy / 422 / 404 / 401 for every contract route, table-driven), and student scoping across students.
+
+## 5. Fix log
+
+**Decisions (Victor, Nov 30): the recommendations in section 3 are approved.** D2 had no recommendation, so the current behavior stays (Gemini gets the first name) until it comes up again in Phase 2.
+
+| Fix | Status | What changed | Tests |
+| --- | --- | --- | --- |
+| C1 | Fixed | `get_client()` sets a 30 s per-call timeout and a short backoff on 429/5xx (3 tries: 1 s, then 2 s). Flow has a 60 s per-message deadline; after it, Flow answers without tools. Scripts use `get_client(SCRIPT_TIMEOUT_SECONDS, retry=False)` | `test_resilience.py` |
+| C2 | Fixed | `GEMINI_ERRORS` = `APIError` plus the HTTP library's errors (`httpx2`/`httpx`), `TimeoutError` and `ConnectionError`. With no network, Flow returns 502 `ai_unavailable` and Auto-generate uses its template sentence | `test_resilience.py` (ConnectError, ReadTimeout, TimeoutError) |
+| H1 | Fixed | `embed_texts(..., waits=())` inside requests (`search_courses`, `/dev` search): a 429 fails fast and the caller's fallback runs. Scripts keep the long waits | `test_resilience.py` |
+| H2 | Fixed | `/dev/*` data routes need a session. `DEV_PAGES=false` turns `/dev` and `/dev/lab` off (404) | `test_dev_access.py` and the E2E smoke test |
+| M5 | Fixed | Unknown route → 404 `not_found`; wrong method → 405 `method_not_allowed`; any uncaught bug → 500 `server_error`, logged by type and route only | `test_dev_access.py` |
+| L2 | Fixed | A malformed `lunch` from Gemini is a tool error, not a 500 | `test_resilience.py` |
+| H3, H4, M1, M2 | Phase 2 | Guardrails | — |
+| M3, M4 | Open | Demo checklist items, to go in `DEMO_RUNBOOK.md` (Phase 5). M3 is a front-end label: Andy's call | — |
+| Script timeout | Open | `db/scripts/propose_prereqs.py` now gets the 30 s default. Its ~20 s batches fit, but barely. Pass `get_client(SCRIPT_TIMEOUT_SECONDS)` there; I left it alone because the script is outside `backend/` | — |
+
+**What the new Phase 1 tests found:** no new bugs. One behavior is worth knowing: re-saving a schedule that still lists a dropped (inactive) section returns 404 `section_not_found`. The front end already leaves dropped sections out of the draft, so the demo never hits it. The test pins this behavior.
+
+**Test tooling (Phase 1):**
+- **One command:** `test.cmd` (or `test.sh`) runs everything; `-NoE2E` skips the browser tests.
+- **Backend:** 625 tests (458 before). New files: `test_checker_edges.py`, `test_api_contract.py` (every route needs a session unless it's on an explicit public list; 401 / 422 shapes), `test_db_integration.py` (real-SQL CRUD, dropped sections, student scoping, happy paths and 404s), `test_resilience.py` and `test_dev_access.py`. The DB tests use a separate `flowsaic_test` database (Alembic migrations; one rolled-back transaction per test; refused unless the name ends in `_test`; skipped without Docker).
+- **Front end:** Vitest + React Testing Library + jsdom, 46 tests (API client error mapping, friendly error text, adapters, the sign-in form).
+- **E2E:** Playwright (`@playwright/test`) in Edge, so there's nothing to download on Windows. It starts the backend and Vite when they aren't running. A read-only smoke test covers sign-in → dashboard → catalog, plus the error shape and the `/dev` lock.

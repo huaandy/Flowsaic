@@ -4,6 +4,16 @@ Shared rules for every AI coding tool on this team and every teammate. Cursor re
 
 The source of truth for scope, data and API shapes is the team's **Flowsaic Semester 1 Contract** doc, **version 2 (Nov 17, 2026)**. It replaces version 1 (Nov 11) and the old "Data & API Contracts" doc. If this file and the contract disagree, the contract wins. Fix this file.
 
+## What changed on Nov 30, evening (Victor, branch `backend/final-pre-demo`)
+
+Pre-demo hardening, Phase 1. See **[AUDIT.md](AUDIT.md)** for the architecture, the ranked risks and the fix log. No database, migration or endpoint change.
+
+- **Everyone: one command runs every test.** Run `test.cmd` (Windows) or `./test.sh`; `-NoE2E` skips the browser tests. Docker must be running. The backend's DB tests use a separate `flowsaic_test` database (never `flowsaic`) and are skipped without Docker. A new route must either use `current_student_id` or be added on purpose to `PUBLIC` in `backend/tests/test_api_contract.py`, or the suite goes red.
+- **Andy (front end, dev-only packages):** `vitest`, `@testing-library/react`, `@testing-library/dom`, `jsdom` and `@playwright/test` were added to `devDependencies` (approved by Victor). Run `npm install` once (setup.cmd does it). New scripts: `npm test`, `npm run test:e2e`. Unit tests sit next to the code as `*.test.ts(x)` (`vitest.config.ts`); E2E tests go in `frontend/e2e/` (`playwright.config.ts`, Edge on Windows, no browser download). Only `package-lock.json` was updated; `pnpm-lock.yaml` is now behind.
+- **Backend: Gemini can't hang or crash a request anymore.** Each call times out at 30 s with a short 429/5xx backoff, and a Flow message stops using tools after 60 s. No network now gives `ai_unavailable` (Flow) or the template explanation (Auto-generate) instead of a raw 500. In-request RAG search never sleeps on a 429. Use `embeddings.GEMINI_ERRORS` when catching Gemini failures, never `errors.APIError` alone: offline errors aren't `APIError`.
+- **Backend: `/dev` data needs a sign-in.** Its table viewer used to show every table, user 4's real audit included, to anyone. New setting `DEV_PAGES` (default `true`); set `DEV_PAGES=false` in `.env` for the demo.
+- **Errors (ground rule 6) now cover every case:** an unknown route is 404 `{ "error": "not_found" }`, a wrong method is 405 `method_not_allowed`, and an unexpected bug is 500 `server_error`, logged by type and route only.
+
 ## What changed on Nov 30 (read this first)
 
 Front end (`/frontend`, Andy, branch `frontend/min-font-12`), plus two mySAU fixes in Victor's `backend/app/mysau/` (see the last two bullets). No database or contract change.
