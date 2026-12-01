@@ -19,3 +19,7 @@ logs/
 # beside it.
 /.plugins/
 /.opencode-skills/
+
+# Playwright output (never commit: it can hold page content)
+test-results/
+playwright-report/
