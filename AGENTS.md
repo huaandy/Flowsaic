@@ -4,6 +4,21 @@ Shared rules for every AI coding tool on this team and every teammate. Cursor re
 
 The source of truth for scope, data and API shapes is the team's **Flowsaic Semester 1 Contract** doc, **version 2 (Nov 17, 2026)**. It replaces version 1 (Nov 11) and the old "Data & API Contracts" doc. If this file and the contract disagree, the contract wins. Fix this file.
 
+## What changed on Nov 30, Phase 3 (Victor, branch `backend/final-pre-demo`): live progress and Flow streaming
+
+New endpoint `POST /ai/advisor/stream` (contract addition; the plain `POST /ai/advisor` is unchanged and stays). No database change.
+
+- **One live-progress layer for every long task.** Flow uses it now; Connect mySAU will in Phase 4. Don't build a second one.
+  - **Backend, `app/live.py`:** a `LiveTask` with six event types only: `step_started {id, label, kind?, reset?}`, `step_done {id, ok, ...}`, `retry {n, label}`, `token {text}`, `error {code}`, `complete {result}`. Start work with `live.start(task, work)`; serve it with `live.sse_response(request, task)`. Listeners get a replay from the start. A closed stream cancels the task (`task.cancelled`).
+  - **Front end:** `src/api/stream.ts` reads it (fetch, so a POST body works); `src/hooks/useLiveProgress.ts` turns events into state (`run`, `stop`, `reset`); `src/components/LiveProgress.tsx` renders the steps in an ARIA live region.
+- **Rule: no fake progress.** Every status line is emitted by the backend when that step really starts, never on a timer or as an animation pretending to work. The one timed text is the 20-second "Still working, this one's a big plan…", an honest elapsed-time note.
+- **Andy (AI Advisor page):**
+  - Flow's chat now calls the stream (`App.tsx` `sendToFlow`, via `useLiveProgress`). Before the first words you see Flow's real steps, then the reply as it's written.
+  - A schedule draft shows a skeleton card while the checker runs, then fills in once it validates. The Save and Open buttons arrive with the final message.
+  - Send becomes **Stop** while Flow works (Escape too). Stop keeps the words and checked cards already shown and marks the message "Stopped".
+  - New CSS is in a block at the end of `index.css` (`.live-progress`, `.flow-pulse`, `.skeleton-bar`, `.flow-stop-button`), with dark-mode and reduced-motion rules. The old "Flow is thinking… (this can take up to 30 seconds)" line is gone.
+- **Streamed text is guarded too:** `guardrails.StreamGuard` holds back the last two words so invented course codes, another student's name, the `{first_name}` token and the "Quick replies:" line never reach the screen. The `complete` event's reply is the final word, and the page swaps to it.
+
 ## What changed on Nov 30, Phase 2 (Victor, branch `backend/final-pre-demo`): Flow's prompt and guardrails
 
 No database or migration change. Two small API additions and one behavior change for `POST /ai/advisor`.
