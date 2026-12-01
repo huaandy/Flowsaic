@@ -1253,3 +1253,13 @@ html.reduce-motion .flow-pulse i{opacity:.8;transform:none}
 .flow-cached-note{display:block;margin-top:8px;padding:7px 9px;border-radius:8px;background:#f3f6fb;color:#465569;font-size:12px;line-height:1.45}
 html[data-theme="dark"] .demo-badge{background:#3d2a1b;color:#f8c68f;border-color:#7a5129}
 html[data-theme="dark"] .flow-cached-note{background:#26324a;color:#c8d3e6}
+
+/* Connect mySAU modal (Phase 4): reuses the calendar dialog; adds the progress and result lines. */
+.connect-dialog .live-progress{margin:4px 0 6px}
+.connect-note{font-size:12px;line-height:1.5;color:var(--muted);margin:10px 0 0}
+.connect-result{font-size:13px;line-height:1.5;margin:14px 0 0;padding:10px 12px;border-radius:9px}
+.connect-result.ok{background:#e8f8f1;color:#1d6b4d}
+.connect-result.failed{background:#fff2ee;color:#9a4a37}
+html[data-theme="dark"] .connect-dialog{background:var(--surface);color:var(--text)}
+html[data-theme="dark"] .connect-result.ok{background:#1d3b30;color:#9fe3c4}
+html[data-theme="dark"] .connect-result.failed{background:#3a2326;color:#ffb3a6}

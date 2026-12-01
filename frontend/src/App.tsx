@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, onUnauthorized, saveFile } from './api/client'
 import { DEFAULT_SETTINGS, MOCK_PREFERENCE_DEFAULTS, type EventDraft, type MockPreferenceFields, classEvents, defaultSection, draftSection, eventDraftToApi, eventToUi, preferencesToApi, preferencesToUi, settingsToApi, settingsToUi } from './api/adapters'
-import { connectErrorText, friendlyError } from './api/errors'
+import { friendlyError } from './api/errors'
 import type { ApiAdvisorReply, ApiCatalogCourse, ApiCompletedCourse, ApiEvent, ApiPreferences, ApiProgress, ApiProposal, ApiScheduleDetail, ApiScheduleSection, ApiScheduleSummary, ApiSearchResult, ApiStudent, ApiTerm } from './api/types'
 import { HeaderSearch } from './components/HeaderSearch'
 import { Icon } from './components/Icon'
 import { SignIn } from './components/SignIn'
+import { ConnectModal, type ConnectSummary } from './components/ConnectModal'
 import { useLiveProgress } from './hooks/useLiveProgress'
 import { draftAsCourses, plannerKey, plannerSummary, readPlanner, withDraft, type PlannerCourse, type PlannerTerms } from './planner'
 import { AIAdvisor, type AdvisorMessage } from './pages/AIAdvisor'
@@ -97,7 +98,6 @@ function App() {
   const [signOutConfirm, setSignOutConfirm] = useState(false)
   const accountMenuRef = useRef<HTMLDivElement>(null)
   const sidebarProfileRef = useRef<HTMLButtonElement>(null)
-  const connectTimer = useRef<number | null>(null)
 
   const showError = (error: unknown, fallback?: string) => {
     if (error instanceof ApiError && error.status === 401) return // the sign-in screen takes over
@@ -116,7 +116,6 @@ function App() {
     setDraftState(EMPTY_DRAFT); setPlannerTermsState({}); setCalendarScheduleId(''); setCalendarSections([]); setFlowMessages([]); setFlowLoading(false)
     setMockPreferences(MOCK_PREFERENCE_DEFAULTS)
     setCatalogFocus(null); setConnect({ status: 'idle', message: '' }); setPage('Dashboard')
-    if (connectTimer.current) window.clearTimeout(connectTimer.current)
   }
 
   const loadStudentData = async (student: ApiStudent) => {
@@ -326,28 +325,15 @@ function App() {
   const openProposal = (proposal: ApiProposal) => { setDraft({ scheduleId: null, name: '', source: 'ai', sections: proposal.sections }); setPage('Create Schedule') }
 
   // --- Connect mySAU (users 4 and 5) -----------------------------------------------------------
-  const startConnect = async () => {
-    try {
-      const { runs, demo_mode } = await api.connectMysau()
-      if (demo_mode) {
-        // Demo mode: no browser and no sign-in; the data saved on this laptop is used as is.
-        setConnect({ status: 'done', message: 'Demo mode: Flowsaic is using the course schedule already saved on this laptop, so no mySAU sign-in is needed. A degree audit needs a live sign-in; demo students 1–3 show degree progress instead.' })
-        return
-      }
-      setConnect({ status: 'running', message: 'A browser window opened on this laptop. Sign in to mySAU there (Microsoft and Duo); Flowsaic waits up to 5 minutes.' })
-      const deadline = Date.now() + 7 * 60_000
-      const poll = async () => {
-        try {
-          const states = await Promise.all(runs.map(run => api.refreshRun(run.id)))
-          if (states.some(run => run.status === 'running') && Date.now() < deadline) { connectTimer.current = window.setTimeout(poll, 3000); return }
-          const ok = states.filter(run => run.status === 'ok').map(run => run.kind === 'audit' ? 'your degree audit' : 'this term’s course schedule')
-          const failed = states.filter(run => run.status !== 'ok')
-          setConnect({ status: failed.length ? 'failed' : 'done', message: [ok.length ? `Loaded ${ok.join(' and ')}.` : '', failed.length ? `Didn’t finish: ${failed.map(run => run.kind === 'audit' ? 'degree audit' : 'course schedule').join(', ')}. ${connectErrorText(failed[0].error)}` : ''].filter(Boolean).join(' ') })
-          if (ok.length) { const student = await api.me(); await loadStudentData(student) }
-        } catch (error) { setConnect({ status: 'failed', message: friendlyError(error) }) }
-      }
-      connectTimer.current = window.setTimeout(poll, 3000)
-    } catch (error) { setConnect({ status: 'failed', message: friendlyError(error) }); showError(error) }
+  // Connect mySAU (Phase 4): the modal runs the connect and shows its real steps; the card on My
+  // Profile keeps the last result, and new data is loaded as soon as anything arrived.
+  const [connectOpen, setConnectOpen] = useState(false)
+  const startConnect = () => { setConnect({ status: 'idle', message: '' }); setConnectOpen(true) }
+  const connectFinished = async (summary: ConnectSummary) => {
+    setConnect({ status: summary.ok ? 'done' : 'failed', message: summary.message })
+    if (summary.anyLoaded) {
+      try { const student = await api.me(); await loadStudentData(student) } catch (error) { showError(error) }
+    }
   }
 
   // --- preferences, settings, photo ------------------------------------------------------------
@@ -411,6 +397,7 @@ function App() {
         {page === 'AI Advisor' && <><section className="page-title ai-advisor-title"><div><span className="eyebrow">PERSONALIZED GUIDANCE</span><h1>Meet Flow, your AI advisor</h1><p>Friendly guidance grounded in your degree plan, courses, and commitments.</p></div></section><AIAdvisor messages={flowMessages} loading={flowLoading} live={flowLive.state} studentName={greetingName} onSend={sendToFlow} onStop={flowLive.stop} onNew={() => setFlowMessages([])} onSaveProposal={saveProposal} onOpenProposal={openProposal} /></>}
         {page === 'Advisor Dashboard' && <><section className="page-title"><div><span className="eyebrow">ADVISOR WORKSPACE · PREVIEW</span><h1>Student schedule reviews</h1><p>Review plans, share feedback, and keep students on track.</p></div></section><article className="card review"><div className="avatar">{initials}</div><div><h2>{profile.name}</h2><p>{termName} · {termSchedules[0]?.credits ?? 0} credits · Submitted (preview)</p></div><span className="pill orange">Pending review</span><button className="ghost" onClick={() => setToast(`Revision request sent to ${profile.name.split(' ')[0]} (preview)`)}>Request revision</button><button className="primary" onClick={() => { updateScheduleStatus('Approved'); setToast(`${profile.name.split(' ')[0]}’s schedule was approved (preview)`) }}>Approve schedule</button></article></>}
         {page === 'My Profile' && <><section className="page-title account-page-title"><div><span className="eyebrow">ACCOUNT</span><h1>My profile</h1><p style={{ fontSize: 16 }}>Manage your student information and review your academic summary.</p></div>{backButton}</section><ProfilePage me={me} profile={profile} progress={progress} onPhotoSave={savePhoto} onPhotoError={setToast} go={go} connect={connect} onConnect={startConnect} /></>}
+        {connectOpen && <ConnectModal onClose={() => setConnectOpen(false)} onFinished={connectFinished} />}
         {page === 'Scheduling Preferences' && <><section className="page-title account-page-title"><div><span className="eyebrow">ACCOUNT</span><h1>Scheduling preferences</h1><p>Tell Flowsaic how to prioritize sections and build your schedule.</p></div>{backButton}</section><SchedulingPreferencesPage preferences={preferences} onSave={savePreferences} /></>}
         {page === 'Settings' && <><section className="page-title account-page-title"><div><span className="eyebrow">ACCOUNT</span><h1>Settings</h1><p>Manage notifications, appearance, privacy, and accessibility.</p></div>{backButton}</section><SettingsPage settings={settings} onSave={saveSettings} onNotify={setToast} profile={profile} onPreview={applyTheme} /></>}
         {page === 'Help & Support' && <><section className="page-title account-page-title"><div><span className="eyebrow">SUPPORT</span><h1>Help & Support</h1><p>Find answers and get help with Flowsaic.</p></div>{backButton}</section><HelpSupportPage onNotify={setToast} /></>}

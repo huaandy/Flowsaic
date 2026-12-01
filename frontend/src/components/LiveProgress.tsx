@@ -19,6 +19,6 @@ export function LiveProgress({ state, slowNote = 'Still working, this one’s a 
       </li>)}
       {state.retries.map(retry => <li key={`retry-${retry.n}`} className="live-step retry"><span className="live-step-icon retry" aria-hidden="true">↻</span><span>{retry.label}</span></li>)}
     </ul>
-    {state.slow && state.status === 'running' && <p className="live-slow-note">{slowNote}</p>}
+    {state.slow && slowNote && state.status === 'running' && <p className="live-slow-note">{slowNote}</p>}
   </div>
 }
