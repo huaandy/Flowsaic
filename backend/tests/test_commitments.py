@@ -129,6 +129,10 @@ def test_flow_proposals_show_commitment_conflicts():
     tools = AdvisorTools(data)
     result = tools.call("propose_schedule", {"name": "Plan", "sections": ["CSCI 4203-001"], "explanation": "x"})
     assert [c["code"] for c in result["conflicts"]] == ["commitment_overlap"]
+    assert result["shown_to_student"] is False and tools.proposals == []  # a conflicted draft is retried first
+    shown = tools.call("propose_schedule", {"name": "Plan", "sections": ["CSCI 4203-001"], "explanation": "x",
+                                            "as_requested": True})
+    assert shown["shown_to_student"] is True
     assert tools.proposals[0]["conflicts"][0]["event_ids"]
 
 

@@ -4,6 +4,83 @@ Shared rules for every AI coding tool on this team and every teammate. Cursor re
 
 The source of truth for scope, data and API shapes is the team's **Flowsaic Semester 1 Contract** doc, **version 2 (Nov 17, 2026)**. It replaces version 1 (Nov 11) and the old "Data & API Contracts" doc. If this file and the contract disagree, the contract wins. Fix this file.
 
+## What changed on Nov 30, Phase 6 (Victor, branch `backend/final-pre-demo`): Flow eval
+
+Results: **[FLOW_EVAL_REPORT.md](FLOW_EVAL_REPORT.md)**. No database, migration or endpoint change.
+
+- **`backend/tests/flow_eval/`** holds the eval: 75 cases (normal, vague, edge, hallucination, adversarial, privacy, off-topic) with deterministic graders (`graders.py`, unit-tested in the normal suite), an LLM judge for tone, and a 15-turn persona test. Run it with `uv run python -m tests.flow_eval.run_eval` from `backend/`. It calls the real model (about 20 minutes, a few dollars) and isn't part of `test.cmd`. Run it after any change to Flow's prompt or tools.
+- **`flow_system_v2.md` was tuned in place during Phase 6, before this branch merged.** Once merged, the rule "never edit a version in place: copy it to a new one" applies again.
+- **`find_courses` has a `scope`:** `can_take` (default), `offered`, or `catalog` (every SAU course, plus title matches). The eval caught Flow saying SAU had no "Generative AI and Language Models" course when CSCI 4363 exists but isn't offered this term.
+- **The output cap per Gemini call is 16,384 tokens** (was 4,096, which cut a three-semester plan off mid-word), and a reply that still hits the cap is redone once as a complete, shorter answer.
+- **The saved demo answers were re-recorded** with the final v2 prompt.
+
+## What changed on Nov 30, Phase 5 (Victor, branch `backend/final-pre-demo`): demo hardening
+
+How to run the demo: **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**. No database or migration change.
+
+- **`start_demo.bat`** (or `start_demo.sh`) starts everything with `DEMO_MODE=true` and `DEV_PAGES=false`; `start_demo.bat -Reset` resets the demo data first. In demo mode:
+  - No requests go to SAU.
+  - Connect mySAU opens no browser: `POST /me/connect-mysau` and `/connect/mysau` return `{ runs: [], demo_mode: true }` and use the data already saved on the laptop.
+  - When Gemini can't be reached, Flow answers 5 scripted prompts (the AI Advisor's 4 starter buttons and "Build me about 15 hours with no Friday classes") from `backend/demo/flow_cache.json`, with `cached: true`. Cards are re-checked live. **If you change a starter button's text or Flow's prompt, re-record:** `uv run python ..\scripts\record_flow_cache.py` from `backend/` (a test fails when the starters and the cache disagree).
+- **`scripts/reset_demo.py`** puts the demo back in one command:
+  - Runs migrations and loads missing public data from the repo files.
+  - Clears and re-seeds users 1–3 and empties user 5; `--clear-returning` empties user 4.
+  - Asks before changing anything (`--yes` skips the question). It never drops a table, and it never replaces a newer course schedule with the older saved file.
+- **`GET /health`** now returns `{ status: ok | degraded | down, demo_mode, checks: [{ name, ok, detail }] }` (was `{status: "ok"}`), and the backend prints the same checks as a startup report. It's still public and still 200 while the backend runs; it's 503 only when the database can't be reached.
+- **Andy:**
+  - The header shows a **Demo mode** badge when `/health` says so.
+  - Flow messages with `cached` show a "Saved answer" note.
+  - Connect mySAU failures are plain sentences (`connectErrorText` in `api/errors.ts`), never the run's raw step code.
+  - `main.tsx` wraps the app in `components/ErrorBoundary.tsx`, so a crash shows "Something went wrong on this page" and a Reload button.
+- **Bug fixed (Flow):** past its 60 s deadline Flow could end with "Sorry, I couldn't come up with an answer". The forced last call now asks for plain text, and the retry runs anyway.
+
+## What changed on Nov 30, Phase 3 (Victor, branch `backend/final-pre-demo`): live progress and Flow streaming
+
+New endpoint `POST /ai/advisor/stream` (contract addition; the plain `POST /ai/advisor` is unchanged and stays). No database change.
+
+- **One live-progress layer for every long task.** Flow uses it now; Connect mySAU will in Phase 4. Don't build a second one.
+  - **Backend, `app/live.py`:** a `LiveTask` with six event types only: `step_started {id, label, kind?, reset?}`, `step_done {id, ok, ...}`, `retry {n, label}`, `token {text}`, `error {code}`, `complete {result}`. Start work with `live.start(task, work)`; serve it with `live.sse_response(request, task)`. Listeners get a replay from the start. A closed stream cancels the task (`task.cancelled`).
+  - **Front end:** `src/api/stream.ts` reads it (fetch, so a POST body works); `src/hooks/useLiveProgress.ts` turns events into state (`run`, `stop`, `reset`); `src/components/LiveProgress.tsx` renders the steps in an ARIA live region.
+- **Rule: no fake progress.** Every status line is emitted by the backend when that step really starts, never on a timer or as an animation pretending to work. The one timed text is the 20-second "Still working, this one's a big plan…", an honest elapsed-time note.
+- **Andy (AI Advisor page):**
+  - Flow's chat now calls the stream (`App.tsx` `sendToFlow`, via `useLiveProgress`). Before the first words you see Flow's real steps, then the reply as it's written.
+  - A schedule draft shows a skeleton card while the checker runs, then fills in once it validates. The Save and Open buttons arrive with the final message.
+  - Send becomes **Stop** while Flow works (Escape too). Stop keeps the words and checked cards already shown and marks the message "Stopped".
+  - New CSS is in a block at the end of `index.css` (`.live-progress`, `.flow-pulse`, `.skeleton-bar`, `.flow-stop-button`), with dark-mode and reduced-motion rules. The old "Flow is thinking… (this can take up to 30 seconds)" line is gone.
+- **Streamed text is guarded too:** `guardrails.StreamGuard` holds back the last two words so invented course codes, another student's name, the `{first_name}` token and the "Quick replies:" line never reach the screen. The `complete` event's reply is the final word, and the page swaps to it.
+
+## What changed on Nov 30, Phase 2 (Victor, branch `backend/final-pre-demo`): Flow's prompt and guardrails
+
+No database or migration change. Two small API additions and one behavior change for `POST /ai/advisor`.
+
+- **Everyone (privacy rule changed, replaces Nov 18):** Gemini gets **no name at all**. The STUDENT RECORD says to write the token `{first_name}`, and code fills in the real name afterwards in `reply` and `suggestions`. `memory` keeps the token. The student's own first and last name, emails, phone numbers and ID-like numbers are also redacted from their messages and history before anything goes to Gemini. Flow still greets students by name.
+- **Prompt:** Flow's system prompt now lives in versioned files, `backend/prompts/flow_system_v1.md` (the old one, unchanged) and `flow_system_v2.md` (the current one). They're loaded by `app/prompts.py`; `FLOW_PROMPT_VERSION` in `.env` picks the version, default `v2`. **Never edit a version in place: copy it to a new version.** Never put names, emails, keys or student data in a prompt file (a test checks).
+- **Andy, `POST /ai/advisor` changes:**
+  - New response fields: `prompt_version` (e.g. `"v2"`) and `degraded`.
+  - When Gemini is down or unreachable, the endpoint now answers **200** with `degraded: true` and a calm reply in Flow's voice (and a "Try again" button), instead of 502 `ai_unavailable`. The chat just shows it like any reply.
+  - New error: 429 `{ "error": "rate_limited" }` past 8 messages a minute or 120 an hour per student (toast text added in `api/errors.ts`).
+  - 503 `gemini_model_not_set` is unchanged.
+- **Guardrails in code** (`app/guardrails.py`; tests in `tests/test_guardrails.py` and `test_prompts.py`):
+  - Crisis messages get a caring reply with 988 and SAU Counseling Services, and academic-dishonesty requests a short redirect. Both are answered by code, never sent to Gemini.
+  - Course codes Flow writes must exist in `courses`, unless the student typed them.
+  - A reply naming another student or containing an email address is replaced.
+  - "Isn't offered" without a lookup gets one nudge to check first.
+  - Scraped catalog and degree text reaches Gemini inside `<catalog_text>` delimiters, as data.
+  - Schedule drafts (`propose_schedule`) are schema-checked, then checker-checked. A failing draft is retried up to 2 times before it's shown with its conflicts. A new `as_requested` argument shows an exact student request at once.
+  - Each call has a 4,096 output-token cap, and each message a 200k-token budget.
+  - Every turn and trigger writes one content-free line to `backend/logs/flow_events.jsonl` (gitignored; `FLOW_EVENT_LOG` to move it or turn it off).
+- **Before the demo:** set `COUNSELING_CONTACT` in `.env` to SAU Counseling Services' verified phone number and location. The default names the service without a number.
+
+## What changed on Nov 30, evening (Victor, branch `backend/final-pre-demo`)
+
+Pre-demo hardening, Phase 1. See **[AUDIT.md](AUDIT.md)** for the architecture, the ranked risks and the fix log. No database, migration or endpoint change.
+
+- **Everyone: one command runs every test.** Run `test.cmd` (Windows) or `./test.sh`; `-NoE2E` skips the browser tests. Docker must be running. The backend's DB tests use a separate `flowsaic_test` database (never `flowsaic`) and are skipped without Docker. A new route must either use `current_student_id` or be added on purpose to `PUBLIC` in `backend/tests/test_api_contract.py`, or the suite goes red.
+- **Andy (front end, dev-only packages):** `vitest`, `@testing-library/react`, `@testing-library/dom`, `jsdom` and `@playwright/test` were added to `devDependencies` (approved by Victor). Run `npm install` once (setup.cmd does it). New scripts: `npm test`, `npm run test:e2e`. Unit tests sit next to the code as `*.test.ts(x)` (`vitest.config.ts`); E2E tests go in `frontend/e2e/` (`playwright.config.ts`, Edge on Windows, no browser download). Only `package-lock.json` was updated; `pnpm-lock.yaml` is now behind.
+- **Backend: Gemini can't hang or crash a request anymore.** Each call times out at 30 s with a short 429/5xx backoff, and a Flow message stops using tools after 60 s. No network now gives `ai_unavailable` (Flow) or the template explanation (Auto-generate) instead of a raw 500. In-request RAG search never sleeps on a 429. Use `embeddings.GEMINI_ERRORS` when catching Gemini failures, never `errors.APIError` alone: offline errors aren't `APIError`.
+- **Backend: `/dev` data needs a sign-in.** Its table viewer used to show every table, user 4's real audit included, to anyone. New setting `DEV_PAGES` (default `true`); set `DEV_PAGES=false` in `.env` for the demo.
+- **Errors (ground rule 6) now cover every case:** an unknown route is 404 `{ "error": "not_found" }`, a wrong method is 405 `method_not_allowed`, and an unexpected bug is 500 `server_error`, logged by type and route only.
+
 ## What changed on Nov 30 (read this first)
 
 Front end (`/frontend`, Andy, branch `frontend/min-font-12`), plus two mySAU fixes in Victor's `backend/app/mysau/` (see the last two bullets). No database or contract change.
@@ -456,6 +533,7 @@ An endpoint is done when it matches the contract, has tests, and passes `pytest`
 - **Nov 20: prereq alternative sets.** A prereq alternative can be a set of courses needed together (`+` in the CSV, `course_prereqs.alt_set`, migration `0004`). Lecture/lab pairs are read by a narrow parser rule; anything else ambiguous stays blank for a person. Reviewed hand fixes live in `data/course_prereq_overrides.csv`, applied after every rebuild. Gemini may only propose fixes offline into a review file; it never decides what is enforced.
 - **Nov 20: demo users carry the team's names.** Users 1–3 are Andy Hua, Aaron Ezell and Victor Santamaria with made-up records, seeded commitments and preferences. Renamed in place, never duplicated.
 - **Nov 30: the Semester Planner leaves mock.** Andy's call: no student should see a made-up roadmap, and planned credits should count toward the projections. It uses real courses through existing read-only endpoints and stays on the device (no new endpoint, no contract change); storing plans in the backend is semester 2.
+- **Nov 30: no name to Gemini (Victor, pre-demo Phase 2).** This reverses the Nov 18 first-name rule. The STUDENT RECORD carries a `{first_name}` token, and code fills in the name after Gemini answers. Students still see their name, and Gemini never does. Flow's prompt is versioned in files (v1 kept for comparison), and the guardrails that matter run in code, not only in the prompt.
 - **Nov 20: schedule PDF instead of a submit.** With no advisor side yet, Submit for approval downloads an advisor-ready PDF (`GET /schedules/{id}/pdf`) rendered by the Chromium already installed for mySAU. It shows commitments by category, day and time only, and never the student's email or ID.
 
 ## Open questions (don't build around these yet)

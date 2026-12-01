@@ -29,3 +29,9 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Flow event logs (content-free, but still local only)
+backend/logs/
+
+# Flow eval raw replies (demo data, but large and regenerated each run)
+backend/tests/flow_eval/results/

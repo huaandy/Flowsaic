@@ -19,8 +19,11 @@ from app.auth import ApiError, current_student_id
 from app.db import SessionLocal
 from app.models import Term
 from app.normalize import COURSE_CODE_RE
+from app.routers.dev import dev_pages_on
 
-router = APIRouter(prefix="/dev/lab", tags=["dev (test page, not in the contract)"])
+# Off with the rest of /dev when DEV_PAGES=false; each route also needs a session.
+router = APIRouter(prefix="/dev/lab", tags=["dev (test page, not in the contract)"],
+                   dependencies=[Depends(dev_pages_on)])
 
 HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 

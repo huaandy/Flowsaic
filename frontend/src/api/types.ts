@@ -236,7 +236,19 @@ export type ApiProposal = ApiCheckResult & {
 }
 export type ApiAdvisorTurn = { role: 'user' | 'assistant'; text: string }
 /** suggestions: up to 3 quick replies for buttons (send one as the next message). */
-export type ApiAdvisorReply = { reply: string; memory: string; proposals: ApiProposal[]; suggestions: string[]; tools_used: string[] }
+export type ApiAdvisorReply = { reply: string; memory: string; proposals: ApiProposal[]; suggestions: string[]; tools_used: string[]; prompt_version?: string; degraded?: boolean; cached?: boolean }
+/** GET /health (Phase 5): what's ready on this laptop. Counts and yes/no only. */
+export type ApiHealth = { status: 'ok' | 'degraded' | 'down'; demo_mode: boolean; checks: { name: string; ok: boolean; detail: string }[] }
+
+/** One live-progress event (Server-Sent Events from the backend's app/live.py; Phase 3). The same
+ * six types for every long task: Flow's reply now, Connect mySAU later. */
+export type ApiLiveEvent =
+  | { type: 'step_started'; id: string; label: string; kind?: string; reset?: boolean }
+  | { type: 'step_done'; id: string; ok: boolean; proposal?: ApiProposal; [key: string]: unknown }
+  | { type: 'retry'; n: number; label: string }
+  | { type: 'token'; text: string }
+  | { type: 'error'; code: string }
+  | { type: 'complete'; result: unknown }
 
 export type ApiSuggestRequest = {
   term_id?: Uuid

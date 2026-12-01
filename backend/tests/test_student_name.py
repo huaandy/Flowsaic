@@ -127,20 +127,24 @@ def test_first_name_for_real_and_placeholder_names():
     assert first_name_for(student("  ")) == UNKNOWN_NAME
 
 
-def test_the_record_gives_flow_the_first_name_only():
+def test_the_record_gives_flow_a_name_token_not_the_name():
+    """Phase 2 (Nov 30) replaces the Nov 18 rule: Gemini gets the {first_name} token, never the name."""
     record = build_student_record(make_data())
-    assert "First name: Alex" in record
+    assert "Alex" not in record and "write {first_name} where you'd use their first name" in record
     unknown = make_data()
     unknown.first_name = UNKNOWN_NAME
-    assert "First name: not known yet" in build_student_record(unknown)
+    assert "Name: not known yet" in build_student_record(unknown)
 
 
-def test_flow_sends_the_first_name_but_no_other_identity():
-    client = FakeClient([text_response("Hi Alex! Let's plan Spring 2027.")])
-    result = run_flow(make_data(), "Hello", [], client=client, model="test-model")
+def test_flow_sends_no_name_and_fills_the_token_in():
+    client = FakeClient([text_response("Hi {first_name}! Let's plan Spring 2027.")])
+    data = make_data()
+    data.own_names = ["Alex", "Rivera"]
+    result = run_flow(data, "Hello, I'm Alex Rivera", [], client=client, model="test-model")
     assert result["reply"] == "Hi Alex! Let's plan Spring 2027."
+    assert result["memory"].startswith("Hi {first_name}!")  # memory goes back to Gemini: token only
     sent = all_text(client.models.requests[0])
-    assert "First name: Alex" in sent
+    assert "Alex" not in sent
     for private in ("Rivera", "@demo.flowsaic.test", "student_id"):
         assert private not in sent
 

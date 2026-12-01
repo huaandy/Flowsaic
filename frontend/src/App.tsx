@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, onUnauthorized, saveFile } from './api/client'
 import { DEFAULT_SETTINGS, MOCK_PREFERENCE_DEFAULTS, type EventDraft, type MockPreferenceFields, classEvents, defaultSection, draftSection, eventDraftToApi, eventToUi, preferencesToApi, preferencesToUi, settingsToApi, settingsToUi } from './api/adapters'
-import { friendlyError } from './api/errors'
-import type { ApiCatalogCourse, ApiCompletedCourse, ApiEvent, ApiPreferences, ApiProgress, ApiProposal, ApiScheduleDetail, ApiScheduleSection, ApiScheduleSummary, ApiSearchResult, ApiStudent, ApiTerm } from './api/types'
+import { connectErrorText, friendlyError } from './api/errors'
+import type { ApiAdvisorReply, ApiCatalogCourse, ApiCompletedCourse, ApiEvent, ApiPreferences, ApiProgress, ApiProposal, ApiScheduleDetail, ApiScheduleSection, ApiScheduleSummary, ApiSearchResult, ApiStudent, ApiTerm } from './api/types'
 import { HeaderSearch } from './components/HeaderSearch'
 import { Icon } from './components/Icon'
 import { SignIn } from './components/SignIn'
+import { useLiveProgress } from './hooks/useLiveProgress'
 import { draftAsCourses, plannerKey, plannerSummary, readPlanner, withDraft, type PlannerCourse, type PlannerTerms } from './planner'
 import { AIAdvisor, type AdvisorMessage } from './pages/AIAdvisor'
 import { CalendarPage } from './pages/CalendarPage'
@@ -82,6 +83,8 @@ function App() {
   const [catalogFocus, setCatalogFocus] = useState<CatalogFocus | null>(null)
   const [flowMessages, setFlowMessages] = useState<AdvisorMessage[]>([])
   const [flowLoading, setFlowLoading] = useState(false)
+  const flowLive = useLiveProgress<ApiAdvisorReply>() // Flow's streamed reply (Phase 3)
+  const [demoMode, setDemoMode] = useState(false) // DEMO_MODE on the backend: saved SAU data only (Phase 5)
   const [connect, setConnect] = useState<ConnectState>({ status: 'idle', message: '' })
   // Semester Planner: starts empty for every student, saved on this device per student on every
   // change (src/planner.ts). Mock-only (src/mock.ts): the approval status.
@@ -118,6 +121,8 @@ function App() {
 
   const loadStudentData = async (student: ApiStudent) => {
     setMe(student)
+    // Demo mode shows a small header badge; a failed health check just means no badge.
+    api.health().then(health => setDemoMode(health.demo_mode)).catch(() => setDemoMode(false))
     setDraftState(store.get(`flowsaic-draft:${student.id}`, EMPTY_DRAFT))
     setPlannerTermsState(readPlanner(store.get(plannerKey(student.id), {})))
     try { localStorage.removeItem('flowsaic-planned-terms') } catch { /* the old shared planner key; plans are per student now */ }
@@ -293,12 +298,21 @@ function App() {
     const history = earlier.slice(-20).map(message => ({ role: message.role === 'user' ? 'user' as const : 'assistant' as const, text: (message.role === 'ai' ? message.memory ?? message.text : message.text).slice(0, 6000) }))
     setFlowMessages(current => [...current, { role: 'user', text }])
     setFlowLoading(true)
-    try {
-      const reply = await api.advisor(text.slice(0, 2000), history)
-      setFlowMessages(current => [...current, { role: 'ai', text: reply.reply, memory: reply.memory, proposals: reply.proposals, suggestions: reply.suggestions ?? [] }])
-    } catch (error) {
-      if (!(error instanceof ApiError && error.status === 401)) setFlowMessages(current => [...current, { role: 'ai', text: friendlyError(error, 'Flow couldn’t answer that. Try again.'), error: true }])
-    } finally { setFlowLoading(false) }
+    // Streamed (POST /ai/advisor/stream): the page shows Flow's real steps, then its words as they come.
+    const final = await flowLive.run('/ai/advisor/stream', { message: text.slice(0, 2000), history })
+    if (final.status === 'complete' && final.result) {
+      const reply = final.result
+      setFlowMessages(current => [...current, { role: 'ai', text: reply.reply, memory: reply.memory, proposals: reply.proposals, suggestions: reply.suggestions ?? [], cached: reply.cached }])
+    } else if (final.status === 'stopped') {
+      // Stop keeps what had arrived: the words and any schedule card that was already checked.
+      const kept = final.text.trim()
+      const cards = final.steps.flatMap(step => step.kind === 'schedule' && step.data?.proposal ? [step.data.proposal as ApiProposal] : [])
+      setFlowMessages(current => [...current, { role: 'ai', text: kept || 'Stopped before Flow wrote anything.', memory: kept || '(stopped)', proposals: cards, stopped: true }])
+    } else if (!(final.error?.status === 401 || final.error?.code === 'not_authenticated')) {
+      setFlowMessages(current => [...current, { role: 'ai', text: friendlyError(final.error, 'Flow couldn’t answer that. Try again.'), error: true }])
+    }
+    flowLive.reset()
+    setFlowLoading(false)
   }
   const askFlow = (question: string) => { setPage('AI Advisor'); setSidebarOpen(false); sendToFlow(question) }
   const saveProposal = async (proposal: ApiProposal) => {
@@ -314,7 +328,12 @@ function App() {
   // --- Connect mySAU (users 4 and 5) -----------------------------------------------------------
   const startConnect = async () => {
     try {
-      const { runs } = await api.connectMysau()
+      const { runs, demo_mode } = await api.connectMysau()
+      if (demo_mode) {
+        // Demo mode: no browser and no sign-in; the data saved on this laptop is used as is.
+        setConnect({ status: 'done', message: 'Demo mode: Flowsaic is using the course schedule already saved on this laptop, so no mySAU sign-in is needed. A degree audit needs a live sign-in; demo students 1–3 show degree progress instead.' })
+        return
+      }
       setConnect({ status: 'running', message: 'A browser window opened on this laptop. Sign in to mySAU there (Microsoft and Duo); Flowsaic waits up to 5 minutes.' })
       const deadline = Date.now() + 7 * 60_000
       const poll = async () => {
@@ -323,7 +342,7 @@ function App() {
           if (states.some(run => run.status === 'running') && Date.now() < deadline) { connectTimer.current = window.setTimeout(poll, 3000); return }
           const ok = states.filter(run => run.status === 'ok').map(run => run.kind === 'audit' ? 'your degree audit' : 'this term’s course schedule')
           const failed = states.filter(run => run.status !== 'ok')
-          setConnect({ status: failed.length ? 'failed' : 'done', message: [ok.length ? `Loaded ${ok.join(' and ')}.` : '', failed.length ? `Didn’t finish: ${failed.map(run => run.kind === 'audit' ? 'degree audit' : 'course schedule').join(', ')}${failed[0].error ? ` (${failed[0].error})` : ''}.` : ''].filter(Boolean).join(' ') })
+          setConnect({ status: failed.length ? 'failed' : 'done', message: [ok.length ? `Loaded ${ok.join(' and ')}.` : '', failed.length ? `Didn’t finish: ${failed.map(run => run.kind === 'audit' ? 'degree audit' : 'course schedule').join(', ')}. ${connectErrorText(failed[0].error)}` : ''].filter(Boolean).join(' ') })
           if (ok.length) { const student = await api.me(); await loadStudentData(student) }
         } catch (error) { setConnect({ status: 'failed', message: friendlyError(error) }) }
       }
@@ -381,7 +400,7 @@ function App() {
       <button ref={sidebarProfileRef} className={`profile ${accountMenu === 'sidebar' ? 'menu-open' : ''}`} onClick={() => setAccountMenu(current => current === 'sidebar' ? null : 'sidebar')} aria-expanded={accountMenu === 'sidebar'}>{profile.photo ? <img className="avatar profile-avatar-image" src={profile.photo} alt={profile.name} /> : <div className="avatar">{initials}</div>}<span><strong>{profile.name}</strong><small>{profile.major}</small></span><Icon name="arrow" size={15} /></button>
     </aside>
     <main>
-      <header><div className="header-left"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)}><Icon name="menu" /></button><button className="top-brand" onClick={() => go('Dashboard')}><span style={{ fontSize: 25 }}>flowsaic</span></button><i className="header-divider" /><span className="breadcrumb">Workspace /</span> <strong>{title}</strong></div><HeaderSearch onOpen={openSearchResult} onError={showError} /><div className="header-actions"><button className="notify" title="Notifications (preview)"><Icon name="bell" /><i /></button></div></header>
+      <header><div className="header-left"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)}><Icon name="menu" /></button><button className="top-brand" onClick={() => go('Dashboard')}><span style={{ fontSize: 25 }}>flowsaic</span></button><i className="header-divider" /><span className="breadcrumb">Workspace /</span> <strong>{title}</strong></div><HeaderSearch onOpen={openSearchResult} onError={showError} /><div className="header-actions">{demoMode && <span className="demo-badge" title="Demo mode: saved SAU data only. No mySAU sign-in, and Flow has saved answers if the internet drops.">Demo mode</span>}<button className="notify" title="Notifications (preview)"><Icon name="bell" /><i /></button></div></header>
       <div className="canvas">
         {page === 'Dashboard' && <Dashboard go={go} calendarEvents={calendarAll} onAddEvent={addEvent} scheduleStatus={scheduleStatus} savedScheduleCount={termSchedules.length} askFlow={askFlow} viewSchedule={() => { if (!draft.sections.length && termSchedules[0]) loadSavedSchedule(termSchedules[0].id); go('Create Schedule') }} studentName={greetingName} progress={progress} completed={completed} termName={termName} plannerCredits={planner.credits} />}
         {page === 'Degree Progress' && <><section className="page-title"><div><span className="eyebrow">ACADEMIC OVERVIEW</span><h1 className="degree-page-title">Your degree progress</h1><p className="degree-page-subtitle">Track every requirement on your path to graduation.</p></div></section><DegreePage progress={progress} termName={termName} draftCodes={draftCodes} plannedCodes={plannedCodes} plannedCredits={plannedCredits} plannerTerms={shownPlan}openCatalog={code => openCourseInCatalog(code)} addToPlan={addCodeToDraft} askFlow={askFlow} /></>}
@@ -389,7 +408,7 @@ function App() {
         {page === 'Semester Planner' && <><section className="page-title"><div><span className="eyebrow">YOUR ROADMAP</span><h1 style={{ fontSize: 36 }}>Semester planner</h1><p style={{ fontSize: 16 }}>Map out your path to graduation one semester at a time. Your plan is saved on this device as you go.</p></div></section><Planner terms={plannerTerms} setTerms={setPlannerTerms} draftCourses={draftCourses} addToDraft={addCodeToDraft} removeFromDraft={removeCodeFromDraft} clearFromDraft={removeCodesFromDraft} registrationTerm={termName} termId={termId} hours={progress?.hours ?? null} blocked={progress?.blocked ?? []} preferences={preferences} openCatalog={code => openCourseInCatalog(code)} scheduleTerm={schedulePlannerTerm} askFlow={askFlow} onToast={setToast} onError={showError} /></>}
         {page === 'My Calendar' && <><section className="page-title"><div><span className="eyebrow">YOUR WEEK</span><h1 style={{ fontSize: 36 }}>My calendar</h1><p style={{ fontSize: 16 }}>Classes, work, and life — all in one place.</p></div></section><CalendarPage events={personalEvents} classEvents={scheduleClasses} proposedEvents={proposedEvents} schedules={termSchedules.map(item => ({ id: item.id, name: item.name }))} activeScheduleId={calendarScheduleId} onScheduleChange={setCalendarScheduleId} onAdd={addEvent} onUpdate={updateEvent} onRemove={removeEvent} askFlow={() => askFlow('Look at my calendar commitments and help me plan my classes around them.')} /></>}
         {page === 'Create Schedule' && <><section className="page-title create-schedule-title"><div><span className="eyebrow">SCHEDULE BUILDER</span><h1>Create your schedule</h1><p>Search courses, build your week, or let Flowsaic create a balanced schedule for you.</p></div></section><CreateSchedule termId={termId} termName={termName} hasPlan={progress ? progress.source !== 'none' : Boolean(me.degree_plan)} preferences={preferences} draft={draft} setDraft={setDraft} commitments={personalEvents} savedSchedules={termSchedules} onLoadSchedule={loadSavedSchedule} onSaved={onScheduleSaved} onDeleted={id => { refreshSchedules(); if (id === calendarScheduleId) setCalendarScheduleId('') }} submit={downloadSchedulePdf} askAdvisor={() => go('AI Advisor')} openPreferences={() => openAccountPage('Scheduling Preferences')} onToast={setToast} onError={showError} /></>}
-        {page === 'AI Advisor' && <><section className="page-title ai-advisor-title"><div><span className="eyebrow">PERSONALIZED GUIDANCE</span><h1>Meet Flow, your AI advisor</h1><p>Friendly guidance grounded in your degree plan, courses, and commitments.</p></div></section><AIAdvisor messages={flowMessages} loading={flowLoading} studentName={greetingName} onSend={sendToFlow} onNew={() => setFlowMessages([])} onSaveProposal={saveProposal} onOpenProposal={openProposal} /></>}
+        {page === 'AI Advisor' && <><section className="page-title ai-advisor-title"><div><span className="eyebrow">PERSONALIZED GUIDANCE</span><h1>Meet Flow, your AI advisor</h1><p>Friendly guidance grounded in your degree plan, courses, and commitments.</p></div></section><AIAdvisor messages={flowMessages} loading={flowLoading} live={flowLive.state} studentName={greetingName} onSend={sendToFlow} onStop={flowLive.stop} onNew={() => setFlowMessages([])} onSaveProposal={saveProposal} onOpenProposal={openProposal} /></>}
         {page === 'Advisor Dashboard' && <><section className="page-title"><div><span className="eyebrow">ADVISOR WORKSPACE · PREVIEW</span><h1>Student schedule reviews</h1><p>Review plans, share feedback, and keep students on track.</p></div></section><article className="card review"><div className="avatar">{initials}</div><div><h2>{profile.name}</h2><p>{termName} · {termSchedules[0]?.credits ?? 0} credits · Submitted (preview)</p></div><span className="pill orange">Pending review</span><button className="ghost" onClick={() => setToast(`Revision request sent to ${profile.name.split(' ')[0]} (preview)`)}>Request revision</button><button className="primary" onClick={() => { updateScheduleStatus('Approved'); setToast(`${profile.name.split(' ')[0]}’s schedule was approved (preview)`) }}>Approve schedule</button></article></>}
         {page === 'My Profile' && <><section className="page-title account-page-title"><div><span className="eyebrow">ACCOUNT</span><h1>My profile</h1><p style={{ fontSize: 16 }}>Manage your student information and review your academic summary.</p></div>{backButton}</section><ProfilePage me={me} profile={profile} progress={progress} onPhotoSave={savePhoto} onPhotoError={setToast} go={go} connect={connect} onConnect={startConnect} /></>}
         {page === 'Scheduling Preferences' && <><section className="page-title account-page-title"><div><span className="eyebrow">ACCOUNT</span><h1>Scheduling preferences</h1><p>Tell Flowsaic how to prioritize sections and build your schedule.</p></div>{backButton}</section><SchedulingPreferencesPage preferences={preferences} onSave={savePreferences} /></>}

@@ -19,7 +19,8 @@ CODE_QUERY_RE = re.compile(r"^\s*([A-Za-z]{2,5})\s*(\d{0,4})\s*$")
 
 def search_courses(client: genai.Client, query: str, codes: list[str] | None, k: int = 8) -> list[dict]:
     """RAG: the k course descriptions closest in meaning to the query, among `codes` (None = all)."""
-    vector = embed_texts(client, [query_prompt(query)])[0]
+    # No long retry waits inside a request: a 429 fails fast and callers fall back (audit H1).
+    vector = embed_texts(client, [query_prompt(query)], waits=())[0]
     distance = DocChunk.embedding.cosine_distance(vector).label("distance")
     statement = (
         select(Course.code, Course.title, Course.credits, Course.description, distance)

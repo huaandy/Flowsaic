@@ -12,7 +12,7 @@ from datetime import datetime, time
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from google import genai
 from google.genai import errors, types
@@ -20,6 +20,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app import config
+from app.auth import ApiError, current_student_id
 from app.config import get_settings
 from app.db import get_db
 from app.embeddings import embed_texts, get_client, query_prompt
@@ -27,6 +29,19 @@ from app.models import Base, Course, CoursePrereq, DocChunk, Section, Term
 from app.progress import load_prereqs
 
 router = APIRouter(prefix="/dev", tags=["dev (test page, not in the contract)"])
+
+
+def dev_pages_on() -> None:
+    """404 for every /dev route when DEV_PAGES=false (switch it off for a demo or a shared laptop)."""
+    if not config.get_settings().dev_pages:
+        raise ApiError(404, "not_found")
+
+
+def dev_access(request: Request) -> uuid.UUID:
+    """The /dev data endpoints need DEV_PAGES on AND a signed-in session. Until Nov 30 they had no
+    check at all, and the table viewer showed every student's rows to anyone at the laptop (audit H2)."""
+    dev_pages_on()
+    return current_student_id(request)
 
 DEV_PAGE = Path(__file__).resolve().parents[1] / "static" / "dev.html"
 TOP_K = 8
@@ -66,7 +81,7 @@ class ChatRequest(BaseModel):
 
 def find_similar_courses(session: Session, client: genai.Client, query: str) -> list[dict]:
     """The TOP_K courses whose descriptions are closest in meaning to the query."""
-    vector = embed_texts(client, [query_prompt(query)])[0]
+    vector = embed_texts(client, [query_prompt(query)], waits=())[0]  # fail fast in a request
     distance = DocChunk.embedding.cosine_distance(vector).label("distance")
     rows = session.execute(
         select(Course, distance)
@@ -157,12 +172,13 @@ def course_as_prompt_text(course: dict) -> str:
     return "\n".join(lines)
 
 
-@router.get("", include_in_schema=False)
+@router.get("", include_in_schema=False, dependencies=[Depends(dev_pages_on)])
 def dev_page() -> FileResponse:
+    """The page itself holds no data; its script sends a signed-out visitor back to /."""
     return FileResponse(DEV_PAGE, media_type="text/html")
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=[Depends(dev_access)])
 def stats(session: Session = Depends(get_db)) -> dict:
     """Row counts, so the page can show what is loaded."""
 
@@ -202,7 +218,7 @@ def display_value(column_name: str, value):
     return f"[{preview}, …]  ({len(numbers)} numbers)"
 
 
-@router.get("/tables")
+@router.get("/tables", dependencies=[Depends(dev_access)])
 def tables(session: Session = Depends(get_db)) -> dict:
     """Every table with its columns and row count. Read-only."""
     return {
@@ -217,7 +233,7 @@ def tables(session: Session = Depends(get_db)) -> dict:
     }
 
 
-@router.get("/tables/{name}")
+@router.get("/tables/{name}", dependencies=[Depends(dev_access)])
 def table_rows(
     name: str,
     offset: int = Query(default=0, ge=0),
@@ -246,7 +262,7 @@ def table_rows(
     }
 
 
-@router.get("/search")
+@router.get("/search", dependencies=[Depends(dev_access)])
 def search(
     q: str = Query(min_length=1, max_length=300),
     session: Session = Depends(get_db),
@@ -259,7 +275,7 @@ def search(
         return error(502, "ai_unavailable")
 
 
-@router.get("/courses")
+@router.get("/courses", dependencies=[Depends(dev_access)])
 def browse(
     search: str = Query(default="", max_length=100),
     offered_only: bool = True,
@@ -279,7 +295,7 @@ def browse(
     return {"limit": BROWSE_LIMIT, "results": course_details(session, courses)}
 
 
-@router.post("/chat")
+@router.post("/chat", dependencies=[Depends(dev_access)])
 def chat(
     body: ChatRequest,
     session: Session = Depends(get_db),
