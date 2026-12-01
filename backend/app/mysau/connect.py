@@ -388,7 +388,9 @@ def run_exports(context, page, fetch: set[str], status: Callable[[str], None], r
     """Run each requested export on its own: one that fails doesn't lose the others.
 
     A failure is stored in result.errors[kind] as e.g.
-    "audit_export:academics_link failed (Error: more_than_one_match)".
+    "audit_export:academics_link failed (Error: more_than_one_match)". After each export a
+    status line says how it went ("sections received" / "sections failed"), so the live
+    progress (Phase 4) closes each step when it really ends.
     """
     for kind, (step, line, export, attr) in exports.items():
         if kind not in fetch:
@@ -405,14 +407,65 @@ def run_exports(context, page, fetch: set[str], status: Callable[[str], None], r
             result.errors[kind] = f"{step}:{where['sub']} failed ({error.step})"
         except Exception as error:
             result.errors[kind] = str(ConnectError(f"{step}:{where['sub']}", error))
+        status(f"{kind} {'failed' if kind in result.errors else 'received'}")
 
 
-def run_browser(fetch: set[str], status: Callable[[str], None] = lambda _: None) -> Captured:
+# The Phase 4 flow (MYSAU_HEADLESS_SCRAPE=true): a small sign-in window that closes as soon as the
+# student is signed in, then the exports in a headless browser. Only mySAU's own cookies cross
+# over, in memory; Microsoft's and Duo's never leave the sign-in window.
+SIGN_IN_WINDOW_ARGS = ["--window-size=540,760"]
+SIGN_IN_VIEWPORT = {"width": 520, "height": 680}
+HANDOFF_DOMAIN = "saumag.edu"
+
+
+def mysau_cookies(cookies: list[dict]) -> list[dict]:
+    """The cookies the headless browser needs: my.saumag.edu's session, nothing from Microsoft."""
+    return [c for c in cookies if (c.get("domain") or "").lstrip(".").lower().endswith(HANDOFF_DOMAIN)]
+
+
+def sign_in(playwright, status: Callable[[str], None]) -> list[dict]:
+    """Open the small sign-in window, wait for the student, return mySAU's cookies and close the
+    window (closed in `finally`, whatever happens). Nothing is written anywhere."""
+    browser = playwright.chromium.launch(headless=False, args=SIGN_IN_WINDOW_ARGS)
+    context, step = None, "open_browser"
+    try:
+        context = browser.new_context(accept_downloads=False, viewport=SIGN_IN_VIEWPORT)
+        page = context.new_page()
+        page.set_default_timeout(STEP_TIMEOUT_MS)
+        step = "open_mysau"
+        page.goto(MYSAU_URL)
+        step = "login"
+        status("waiting for the student to sign in")
+        wait_for_login(page)
+        return mysau_cookies(context.cookies())
+    except ConnectError:
+        raise
+    except Exception as error:
+        raise ConnectError(step, error) from None
+    finally:
+        if context is not None:
+            context.close()
+        browser.close()
+
+
+def run_browser(fetch: set[str], status: Callable[[str], None] = lambda _: None,
+                *, headless_scrape: bool | None = None) -> Captured:
     """Open the browser, wait for the student's sign-in, export what was asked for.
 
     A failure before the exports (browser, sign-in) raises ConnectError and fails every run.
     A failed export is recorded in result.errors under its kind; the others still run.
+    MYSAU_HEADLESS_SCRAPE picks the flow: off (default) = one visible browser for everything,
+    as tested live Nov 24; on = sign in in a small window, then export headless (Phase 4).
     """
+    from app.config import get_settings
+
+    if headless_scrape is None:
+        headless_scrape = get_settings().mysau_headless_scrape
+    return _run_sign_in_then_headless(fetch, status) if headless_scrape else _run_headed(fetch, status)
+
+
+def _run_headed(fetch: set[str], status: Callable[[str], None]) -> Captured:
+    """The Nov 17-24 flow: one visible browser for sign-in and exports."""
     from playwright.sync_api import sync_playwright
 
     result = Captured()
@@ -430,6 +483,7 @@ def run_browser(fetch: set[str], status: Callable[[str], None] = lambda _: None)
             step = "login"
             status("waiting for the student to sign in")
             wait_for_login(page)
+            status("signed in")
             step = "export"
             run_exports(context, page, fetch, status, result)
         except ConnectError:
@@ -437,6 +491,41 @@ def run_browser(fetch: set[str], status: Callable[[str], None] = lambda _: None)
         except Exception as error:
             raise ConnectError(step, error) from None
         finally:
+            if context is not None:
+                context.close()
+            browser.close()
+    return result
+
+
+def _run_sign_in_then_headless(fetch: set[str], status: Callable[[str], None]) -> Captured:
+    """Phase 4: the sign-in window is gone before any export starts; the exports run headless
+    on mySAU's session cookies, which are dropped from memory as soon as they're handed over."""
+    from playwright.sync_api import sync_playwright
+
+    result = Captured()
+    with sync_playwright() as playwright:
+        cookies = sign_in(playwright, status)
+        status("signed in")
+        browser = playwright.chromium.launch(headless=True)
+        context, step = None, "headless_open"
+        try:
+            context = browser.new_context(accept_downloads=False)
+            context.add_cookies(cookies)
+            cookies = None  # handed over; ours is gone
+            page = context.new_page()
+            page.set_default_timeout(STEP_TIMEOUT_MS)
+            go_home(page)
+            login = page.get_by_role("button", name="Login", exact=True)
+            if login.count() and login.first.is_visible():
+                raise ConnectError("signed_out")  # mySAU didn't accept the handed-over session
+            step = "export"
+            run_exports(context, page, fetch, status, result)
+        except ConnectError:
+            raise
+        except Exception as error:
+            raise ConnectError(step, error) from None
+        finally:
+            cookies = None
             if context is not None:
                 context.close()
             browser.close()

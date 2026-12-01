@@ -1,0 +1,171 @@
+"""Phase 4: Connect mySAU on the live-progress layer, and the sign-in-then-headless flow. No real
+browser, no network, no database: the browser and the imports are faked."""
+
+import json
+import uuid
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import auth, live
+from app.mysau import connect, run
+from app.mysau.connect import Captured, ConnectError
+
+
+@pytest.fixture
+def finished(monkeypatch):
+    """refresh_runs rows are recorded in memory instead of the database."""
+    rows = {}
+    monkeypatch.setattr(run, "finish_run", lambda run_id, ok, error=None, rows_changed=None: rows.update({run_id: (ok, error)}))
+    monkeypatch.setattr(run, "import_export_bytes",
+                        lambda data: type("R", (), {"parsed": type("P", (), {"sections": [1, 2, 3]})()})())
+    return rows
+
+
+def fake_browser(captured=None, fail: str | None = None, exports=("sections", "audit")):
+    """A browser that reports the real status lines in order, like connect.run_browser."""
+    def browse(fetch, status):
+        status("waiting for the student to sign in")
+        if fail:
+            raise ConnectError(fail)
+        status("signed in")
+        result = captured or Captured(sections_csv=b"csv")
+        for kind, line in (("sections", "exporting the course schedule"),
+                           ("audit", "recalculating and downloading the degree audit")):
+            if kind in fetch and kind in exports:
+                status(line)
+                status(f"{kind} {'failed' if kind in result.errors else 'received'}")
+        return result
+    return browse
+
+
+def events(task):
+    return [(e["type"], e.get("id"), e.get("label"), e.get("ok")) for e in task.snapshot()]
+
+
+def test_the_modal_sees_each_real_step_in_order(finished):
+    task = live.LiveTask("mysau")
+    ids = {"sections": uuid.uuid4()}
+    run.run_connect(None, ["sections"], ids, browser=fake_browser(exports=("sections",)), live=task)
+    assert [e[:2] for e in events(task)] == [
+        ("step_started", "sign_in"), ("step_done", "sign_in"),
+        ("step_started", "sections"), ("step_done", "sections"),
+        ("step_started", "save"), ("step_done", "save"), ("complete", None)]
+    assert task.snapshot()[-1]["result"] == {"runs": {"sections": {"ok": True, "code": None}}}
+    assert ("step_done", "sign_in", "Signed in", True) in events(task)
+
+
+@pytest.mark.parametrize(("failure", "code"), [
+    ("login_timeout", "login_timeout"),
+    ("open_mysau failed (Error: page_closed)", "window_closed"),
+    ("signed_out", "signed_out"),
+    ("open_mysau failed (Error: network)", "network"),
+])
+def test_a_failed_sign_in_is_an_error_code_the_page_can_explain(finished, failure, code):
+    task = live.LiveTask("mysau")
+    ids = {"sections": uuid.uuid4(), "audit": uuid.uuid4()}
+    run.run_connect(uuid.uuid4(), ["sections", "audit"], ids, browser=fake_browser(fail=failure), live=task)
+    assert task.snapshot()[-1]["type"] == "error" and task.snapshot()[-1]["code"] == code
+    assert all(ok is False for ok, _ in finished.values())  # refresh_runs say failed too
+
+
+def test_partial_data_saves_what_worked_and_says_what_is_missing(finished, monkeypatch):
+    task = live.LiveTask("mysau")
+    ids = {"sections": uuid.uuid4(), "audit": uuid.uuid4()}
+    captured = Captured(sections_csv=b"csv", errors={"audit": "audit_export:academics_link failed (Error: link_not_found)"})
+    run.run_connect(uuid.uuid4(), ["sections", "audit"], ids, browser=fake_browser(captured), live=task)
+    assert task.snapshot()[-1]["result"]["runs"] == {
+        "sections": {"ok": True, "code": None}, "audit": {"ok": False, "code": "layout_changed"}}
+    assert ("step_done", "audit", None, False) in events(task)
+
+
+def test_without_a_task_nothing_changes(finished):
+    run.run_connect(None, ["sections"], {"sections": uuid.uuid4()}, browser=fake_browser(exports=("sections",)))
+    assert list(finished.values()) == [(True, None)]
+
+
+def test_a_crash_still_ends_the_task(monkeypatch):
+    task = live.LiveTask("mysau")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(run, "finish_run", lambda *a, **k: None)
+    monkeypatch.setattr(run, "_import", boom)
+    with pytest.raises(RuntimeError):
+        run.run_connect(None, ["sections"], {"sections": uuid.uuid4()}, browser=fake_browser(exports=("sections",)), live=task)
+    assert task.snapshot()[-1] == {**task.snapshot()[-1], "type": "error", "code": "connect_failed"}
+
+
+# --- the sign-in-then-headless flow ------------------------------------------------------------------
+
+def test_only_mysaus_own_cookies_cross_to_the_headless_browser():
+    cookies = [{"name": "ICS", "domain": "my.saumag.edu"}, {"name": "sau", "domain": ".saumag.edu"},
+               {"name": "ESTSAUTH", "domain": "login.microsoftonline.com"}, {"name": "duo", "domain": ".duosecurity.com"}]
+    assert [c["name"] for c in connect.mysau_cookies(cookies)] == ["ICS", "sau"]
+
+
+def test_the_setting_picks_the_flow_and_defaults_to_the_tested_one(monkeypatch):
+    calls = []
+    monkeypatch.setattr(connect, "_run_headed", lambda fetch, status: calls.append("headed") or Captured())
+    monkeypatch.setattr(connect, "_run_sign_in_then_headless", lambda fetch, status: calls.append("headless") or Captured())
+    from app.config import get_settings
+
+    assert get_settings().mysau_headless_scrape is False
+    connect.run_browser({"sections"})
+    monkeypatch.setattr(get_settings(), "mysau_headless_scrape", True)
+    connect.run_browser({"sections"})
+    assert calls == ["headed", "headless"]
+
+
+def test_the_new_flow_never_writes_or_keeps_a_session():
+    source = open(connect.__file__, encoding="utf-8").read()
+    body = source[source.index("def sign_in("):source.index("def run_browser(")] + \
+        source[source.index("def _run_sign_in_then_headless("):]
+    assert "context.cookies()" in body and "storage_state" not in body and "open(" not in body
+    assert "cookies = None  # handed over" in body  # our copy is dropped right after the hand-over
+    assert "headless=True" in body and "SIGN_IN_WINDOW_ARGS" in body
+
+
+# --- the endpoints ---------------------------------------------------------------------------------------
+
+@pytest.fixture
+def client():
+    from app.main import app
+
+    c = TestClient(app)
+    student = uuid.uuid4()
+    token = auth.create_session(student)
+    c.cookies.set(auth.SESSION_COOKIE, token)
+    yield c, student
+    auth.end_session(token)
+
+
+def test_connect_returns_a_task_whose_events_only_its_owner_can_read(client, monkeypatch):
+    c, student = client
+    seen = {}
+
+    def start(student_id, fetch, *, live=None):
+        seen["task"] = live
+        live.step_started("sign_in", "Waiting for you to sign in to mySAU…")
+        live.complete({"runs": {"sections": {"ok": True, "code": None}}})
+        return {"sections": uuid.uuid4()}
+
+    monkeypatch.setattr(run, "start_connect", start)
+    body = c.post("/me/connect-mysau", json={"fetch": ["sections"]}).json()
+    assert body["task_id"] == seen["task"].id and seen["task"].owner == student
+    with c.stream("GET", f"/me/connect-mysau/events/{body['task_id']}") as response:
+        lines = [json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")]
+    assert lines[0]["label"] == "Waiting for you to sign in to mySAU…" and "result" in lines[-1]
+
+    other = TestClient(c.app)
+    token = auth.create_session(uuid.uuid4())
+    other.cookies.set(auth.SESSION_COOKIE, token)
+    assert other.get(f"/me/connect-mysau/events/{body['task_id']}").json() == {"error": "connect_not_found"}
+    auth.end_session(token)
+
+
+def test_closing_the_modal_does_not_stop_the_connect():
+    task = live.LiveTask("mysau")
+    assert "cancel_on_close=False" in open(__import__("app.routers.me", fromlist=["x"]).__file__, encoding="utf-8").read()
+    assert not task.cancelled

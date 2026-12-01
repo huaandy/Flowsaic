@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     # answers if Gemini can't be reached. Everything else works exactly as usual.
     demo_mode: bool = False
 
+    # mySAU connect (Phase 4). true = the sign-in window closes as soon as the student is signed in
+    # and the exports run headless. Off until it's verified with a live SAU sign-in; off = the
+    # one-visible-window flow tested live on Nov 24.
+    mysau_headless_scrape: bool = False
+
     # Flow (Phase 2). The system prompt version: a file backend/prompts/flow_system_<version>.md.
     flow_prompt_version: str = "v2"
     # One JSON line per Flow turn and guardrail trigger, content-free (app/guardrails.py).

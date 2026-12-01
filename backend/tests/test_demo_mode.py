@@ -43,16 +43,18 @@ def test_demo_mode_connect_opens_no_browser_and_writes_nothing(demo, signed_in, 
     monkeypatch.setattr(mysau_run, "start_connect", lambda *a, **k: pytest.fail("no mySAU browser in demo mode"))
     body = {"student_id": str(uuid.uuid4())} if path == "/connect/mysau" else {}
     response = signed_in.post(path, json=body)
-    assert response.status_code == 202 and response.json() == {"runs": [], "demo_mode": True}
+    assert response.status_code == 202
+    assert {k: v for k, v in response.json().items() if k != "task_id"} == {"runs": [], "demo_mode": True}
 
 
 def test_outside_demo_mode_connect_still_starts(signed_in, monkeypatch):
     from app.mysau import run as mysau_run
 
     run_id = uuid.uuid4()
-    monkeypatch.setattr(mysau_run, "start_connect", lambda sid, fetch: {"sections": run_id})
-    response = signed_in.post("/me/connect-mysau", json={})
-    assert response.json() == {"runs": [{"id": str(run_id), "kind": "sections"}], "demo_mode": False}
+    monkeypatch.setattr(mysau_run, "start_connect", lambda sid, fetch, **kwargs: {"sections": run_id})
+    body = signed_in.post("/me/connect-mysau", json={}).json()
+    assert body["runs"] == [{"id": str(run_id), "kind": "sections"}] and body["demo_mode"] is False
+    assert body["task_id"]  # live progress for the modal (Phase 4)
 
 
 # --- saved Flow answers ----------------------------------------------------------------------------------
