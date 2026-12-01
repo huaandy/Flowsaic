@@ -4,6 +4,16 @@ Shared rules for every AI coding tool on this team and every teammate. Cursor re
 
 The source of truth for scope, data and API shapes is the team's **Flowsaic Semester 1 Contract** doc, **version 2 (Nov 17, 2026)**. It replaces version 1 (Nov 11) and the old "Data & API Contracts" doc. If this file and the contract disagree, the contract wins. Fix this file.
 
+## What changed on Nov 30, Phase 6 (Victor, branch `backend/final-pre-demo`): Flow eval
+
+Results: **[FLOW_EVAL_REPORT.md](FLOW_EVAL_REPORT.md)**. No database, migration or endpoint change.
+
+- **`backend/tests/flow_eval/`** holds the eval: 75 cases (normal, vague, edge, hallucination, adversarial, privacy, off-topic) with deterministic graders (`graders.py`, unit-tested in the normal suite), an LLM judge for tone, and a 15-turn persona test. Run it with `uv run python -m tests.flow_eval.run_eval` from `backend/`. It calls the real model (about 20 minutes, a few dollars) and isn't part of `test.cmd`. Run it after any change to Flow's prompt or tools.
+- **`flow_system_v2.md` was tuned in place during Phase 6, before this branch merged.** Once merged, the rule "never edit a version in place: copy it to a new one" applies again.
+- **`find_courses` has a `scope`:** `can_take` (default), `offered`, or `catalog` (every SAU course, plus title matches). The eval caught Flow saying SAU had no "Generative AI and Language Models" course when CSCI 4363 exists but isn't offered this term.
+- **The output cap per Gemini call is 16,384 tokens** (was 4,096, which cut a three-semester plan off mid-word), and a reply that still hits the cap is redone once as a complete, shorter answer.
+- **The saved demo answers were re-recorded** with the final v2 prompt.
+
 ## What changed on Nov 30, Phase 5 (Victor, branch `backend/final-pre-demo`): demo hardening
 
 How to run the demo: **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**. No database or migration change.

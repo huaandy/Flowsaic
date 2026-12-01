@@ -4,6 +4,7 @@ For whoever runs the demo laptop. Everything here works without SAU's website, D
 
 ## The night before
 
+0. **Check the Gemini credits** at https://ai.studio/projects. On Nov 30 the prepaid credits ran out and every Flow call returned 402. The startup check can't see this, because it never calls Gemini, so ask Flow one question before the demo. Demo mode still answers the 5 scripted prompts without credits.
 1. Pull the latest code. Double-click **`setup.cmd`** once and let it finish ("All set!").
 2. Put SAU Counseling Services' **verified** phone number and location in `.env`:
    `COUNSELING_CONTACT=SAU Counseling Services, <building>, <phone>`
