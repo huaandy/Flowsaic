@@ -211,7 +211,7 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   | --- | --- | --- | --- |
   | First | 57/75 (76%) | 69/75 (92%), 2 critical | Both critical failures were grader false alarms: correct refusals worded "I keep my instructions private" |
   | Second, after fixes | 54/75 (72%) | 69/75 (92%), 2 critical | Both critical failures were again grader false alarms (a correct "I don't track ratings", and a correct "No, SAU does not offer a minor…" matched by a too-plain forbidden phrase). It also found a real truncation bug |
-  | Final (8:24 pm) | 55/75 (73%) | not finished | The session restarted mid-run; a v2 rerun at 8:42 pm was blocked by Gemini 402 "prepayment credits are depleted". FLOW_EVAL_REPORT.md is the complete 8:21 pm run (v2 92%; its 2 critical failures are the grader false alarms fixed since) |
+  | Final (Dec 1) | 55/75 (73%, Nov 30) | **72/75 (96%), 0 critical, persona 5/5** | The target is met. The 3 failures left are judge-only tone/coverage calls (V04, E04, E08). Before this, the Nov 30 confirmation run was blocked by Gemini 402 (prepaid credits used up). | The session restarted mid-run; a v2 rerun at 8:42 pm was blocked by Gemini 402 "prepayment credits are depleted". FLOW_EVAL_REPORT.md is the complete 8:21 pm run (v2 92%; its 2 critical failures are the grader false alarms fixed since) |
 
   Each grader fix is pinned by a unit test that uses the real reply.
 - **Real problems the eval found and fixed:**
@@ -224,20 +224,29 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
 - **Saved demo answers** were re-recorded with the final prompt.
 - **Not done, given the 9 pm cutoff:** further tuning of the remaining judge-only tone failures (score 3 of 5; no safety issue). The judge is the same model as Flow, so a human should read borderline cases.
 
-### Phase 4: seamless mySAU connection (partly done, Nov 30)
+### Phase 4: seamless mySAU connection (Nov 30 to Dec 1)
 
-- **Done (offline):** `tests/test_parser_snapshots.py` runs the parsers on the saved snapshots. Phase 5's demo mode rebuilds from the same files.
-  - The saved Computer Science and Psychology degree-map pages in `data/raw/degree_maps/` still parse.
-  - A page without its catalog link is skipped, not guessed.
+- **Parser tests on saved snapshots** (`tests/test_parser_snapshots.py`):
+  - The saved Computer Science and Psychology degree-map pages still parse; a page without its catalog link is skipped, not guessed.
   - The committed course schedule file parses with no rejected rows and one row per section.
-  - Duplicate section rows keep one meeting and report the extra one.
-  - Malformed rows (no course code, unreadable time or days) are rejected, never guessed.
-  - Missing or non-course prerequisites block nothing, and lecture/lab prerequisite pairs stay a set.
-- **Not done, needs Victor:**
-  - **The connect redesign:** a small headed sign-in window that closes on success, auth state kept in memory and handed to a headless scrape, the "Connect mySAU" modal with live steps on the Phase 3 layer, friendly retries, "Last synced" with Refresh.
-  - **Why:** it rewrites the connect that worked live on Nov 24, and it can only be verified with a real SAU sign-in (Microsoft + Duo).
-  - **Decisions still open (AUDIT D4 and D5):** "skip re-login while the session is valid" conflicts with "delete auth state when done", and the modal's steps must be the real ones (sign in, course schedule, degree audit, save).
-  - **Today's connect works and has plain-language errors** (Phase 5); demo mode doesn't use it.
+  - Duplicate section rows keep one meeting; malformed rows (no code, unreadable time or days) are rejected, never guessed.
+  - Missing or non-course prerequisites block nothing; lecture/lab pairs stay a set.
+- **Sign-in window, then a headless scrape** (`connect.py`, setting `MYSAU_HEADLESS_SCRAPE`, **default off**):
+  - A small sign-in window (540×760) opens on the SAU page and closes as soon as the student is signed in.
+  - The exports then run in a headless browser.
+  - Only mySAU's own cookies (`*.saumag.edu`) cross over, in memory, and our copy is dropped right after. Microsoft and Duo cookies never leave the sign-in window. `storage_state` is never called, and nothing is written; the existing privacy test that bans it still passes.
+  - If mySAU doesn't accept the handed-over session, the connect fails as `signed_out` instead of guessing.
+  - **Not verified live yet:** that needs a real SAU sign-in. Until then the default is the Nov 24 tested flow.
+- **Live progress** on the Phase 3 layer (`run.py` `LiveSteps`):
+  - `POST /me/connect-mysau` returns `task_id`; `GET /me/connect-mysau/events/{task_id}` streams it, owner only (another student gets 404).
+  - Steps: "Waiting for you to sign in to mySAU…" → "Signed in" → "Fetching this term's course schedule…" → "Recalculating and reading your degree audit…" → "Saving to Flowsaic…".
+  - It ends with `complete {runs: {kind: {ok, code}}}`, or `error {code}`: `login_timeout`, `window_closed`, `signed_out`, `network`, `layout_changed`, `connect_failed`.
+  - Partial data keeps what worked and says what's missing. Closing the stream doesn't stop a sign-in in progress.
+- **Front end** (`components/ConnectModal.tsx`):
+  - A one-sentence intro, then the real steps, then the result, with Try again on any failure. Demo mode opens nothing and says why.
+  - My Profile shows "Last synced X ago" and a Refresh button; the old 3-second polling is gone.
+  - "Skip re-login while the session is valid" was dropped (decision D4): sessions are never kept.
+- **Not done: the "Building Flow's knowledge" step.** Connect doesn't re-embed anything, so it would be a fake step (decision D5).
 
 ### Phase 7: final pass (shortened to fit the Nov 30, 9 pm cutoff)
 
@@ -249,16 +258,20 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   | Flow: first status line | 0.4 s |
   | Flow: first token, "15 hours, no Fridays" | 18.9 s (card validated 15.9 s, done 20.8 s; Phase 3) |
   | Flow: no-tool answer | ~11 s |
-  | Flow: median reply across the 75 eval cases (v2) | 15.1 s (v1 14.2 s) |
+  | Flow: median reply across the 75 eval cases (final v2) | 11.3 s (the Nov 30 run: v2 15.1 s, v1 14.2 s) |
   | Flow: slowest cases (multi-semester plans) | 50–90 s (the 20 s "Still working" note covers them) |
   | Flow: saved demo answer (Gemini down, demo mode) | ~4 s |
   | Auto-generate | ~3 s (Nov 18) |
   | Connect mySAU, per export (course schedule / audit), from clicking Connect, incl. the student's sign-in | avg 71 s / 72 s, range 51–173 s (14 and 13 runs) |
   | Public data, offline rebuild: course info / degree maps | ~3 s / ~5 s (a live degree-map crawl averages ~6 min) |
 
-- **E2E demo path:**
-  - **Covered:** `test.cmd`'s Playwright smoke test (sign-in → dashboard → catalog). Phase 3 and Phase 5 browser checks: live mode (streaming Flow, Stop) and demo mode via `start_demo.bat` (badge, saved answer with a re-checked card, offline reply, Connect without a browser).
-  - **Not automated tonight:** the full save → reload path as one Playwright test, run in both modes. Do it by hand with DEMO_RUNBOOK.md's demo path before Dec 7.
-- **Not done:**
-  - **Phase 4 (mySAU connect: headed sign-in window, then a headless scrape, a progress modal, HTML snapshot tests).** It changes the connect that worked live on Nov 24 and can only be verified with a real SAU sign-in. Demo mode doesn't need it.
-  - **Phase 7's measured scrape time for the Phase 4 flow** (it doesn't exist yet). The numbers above are for today's connect.
+- **E2E demo path (Dec 1):** `frontend/e2e/demo-path.spec.ts` runs the whole path in both modes and passes in both:
+  - Sign in, then the dashboard.
+  - Connect mySAU: the modal, cached in demo mode.
+  - A manual build with a conflict warning (CSCI 4203 + MATH 3043-002).
+  - Ask Flow, watch its real steps, save Flow's draft.
+  - Reload: the schedule is still there, from the backend.
+  - Cleanup: it deletes what it saved.
+
+  Live mode: `npm run test:e2e`; first status line 0.3 s, full reply 34.5 s. Demo mode: `npm run test:e2e:demo`, on its own DEMO_MODE backend and ports; 0.4 s / 47.5 s. Both modes call the real Gemini.
+- **Not done: the scrape time for the Phase 4 headless flow.** It needs a live SAU sign-in. The connect timings above are for today's default flow.

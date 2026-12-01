@@ -13,6 +13,7 @@ For whoever runs the demo laptop. Everything here works without SAU's website, D
    - User 4 holds a real person's audit and name after a live connect. Reset with user 4 emptied before the demo, from `backend/`: `uv run python ..\scripts\reset_demo.py --clear-returning`.
 4. While online, check the saved Flow answers are current. After any change to Flow's prompt or the demo data, run from `backend/`: `uv run python ..\scripts\record_flow_cache.py` (about 2 minutes, a few cents).
 5. Run **`test.cmd`**. It must end with "All tests passed."
+   Also run `npm run test:e2e:demo` in `frontend/`: it walks the whole demo path in demo mode on its own ports and cleans up after itself.
 6. Do the whole demo path below once, start to finish.
 
 ## Starting on the day

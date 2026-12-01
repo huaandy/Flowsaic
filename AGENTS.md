@@ -4,6 +4,29 @@ Shared rules for every AI coding tool on this team and every teammate. Cursor re
 
 The source of truth for scope, data and API shapes is the team's **Flowsaic Semester 1 Contract** doc, **version 2 (Nov 17, 2026)**. It replaces version 1 (Nov 11) and the old "Data & API Contracts" doc. If this file and the contract disagree, the contract wins. Fix this file.
 
+## What changed on Dec 1 (Victor, branch `backend/final-update`): Phase 4 mySAU connect, Phase 7 demo-path test
+
+No database or migration change. A contract addition: `GET /me/connect-mysau/events/{task_id}`; `POST /me/connect-mysau` also returns `task_id`.
+
+- **Connect mySAU reports its real steps** on the shared live-progress layer (Phase 3).
+  - Sign in → course schedule → degree audit → saving, then `complete {runs: {kind: {ok, code}}}` or `error {code}`.
+  - The codes: `login_timeout`, `window_closed`, `signed_out`, `network`, `layout_changed`, `connect_failed`.
+  - The events endpoint is owner-only, and closing it doesn't stop a sign-in that's in progress.
+- **Andy (front end):**
+  - New `components/ConnectModal.tsx`, opened by My Profile's Connect mySAU / Refresh button. It shows a one-sentence intro, the live steps, plain sentences for failures, Try again, and partial results that say what's missing.
+  - The card shows "Last synced X ago". The old 3-second polling of `/data/refresh/{id}` is gone from the page (the endpoint stays).
+  - `api/stream.ts` can GET as well as POST.
+- **New setting `MYSAU_HEADLESS_SCRAPE` (default `false`):**
+  - `true` = a small sign-in window that closes as soon as the student is signed in, then the exports run headless.
+  - Only mySAU's own cookies (`*.saumag.edu`) cross over, in memory, dropped right after. Microsoft and Duo cookies never leave the sign-in window. Never `storage_state`, never written; the privacy rules below still hold.
+  - **Keep it `false` until Victor verifies it with one live SAU sign-in.** `false` is the flow tested live Nov 24.
+- **Phase 7:**
+  - `frontend/e2e/demo-path.spec.ts` runs the whole demo path (sign in, dashboard, Connect, manual build with a conflict, Flow, save, reload) and deletes what it saved.
+  - `npm run test:e2e` runs it live. `npm run test:e2e:demo` runs it in demo mode, on its own DEMO_MODE backend (8010) and Vite (8453).
+  - It calls the real Gemini, so it costs a few calls.
+- **Flow eval final result:** v2 **72/75 (96%), 0 failures** in hallucination, adversarial and privacy; persona test 5/5. See FLOW_EVAL_REPORT.md.
+- **The Gemini failure reasons** (out of credits, bad key, rate limit…) in logs and console are on this branch too. They were pushed after PR #13 merged, so `main` didn't have them.
+
 ## What changed on Nov 30, Phase 6 (Victor, branch `backend/final-pre-demo`): Flow eval
 
 Results: **[FLOW_EVAL_REPORT.md](FLOW_EVAL_REPORT.md)**. No database, migration or endpoint change.
