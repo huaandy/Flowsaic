@@ -245,7 +245,10 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
     - The degree audit loaded (68 rows). The course schedule didn't: its CSV was clicked but never arrived within 90 s (`csv_not_received`), although the same export had worked in the first run.
     - The modal kept the audit and said what was missing, with Try again.
     - Fix: an export whose file never arrives is now tried once more in the same session, shown as "Retry 1: mySAU didn't send the course schedule; asking again…". Other failures aren't retried.
-  - The default stays the Nov 24 flow until a run with the retry has loaded both exports.
+  - **Third live run, Dec 1 (with the retry):**
+    - A first attempt timed out while Victor was away; the modal said "The sign-in timed out after 5 minutes" and offered Try again.
+    - On Try again: Login was clicked automatically, the window closed by itself, and both exports loaded (1,345 sections, the 68-row audit) in 89 s, sign-in included. No retry was needed.
+  - **Live record, 3 runs:** 2 full successes, 1 partial (the schedule's file never arrived; the audit was kept). Live-checked failure cases: the window closed early, a sign-in timeout, and a missing file.
 - **Live progress** on the Phase 3 layer (`run.py` `LiveSteps`):
   - `POST /me/connect-mysau` returns `task_id`; `GET /me/connect-mysau/events/{task_id}` streams it, owner only (another student gets 404).
   - Steps: "Waiting for you to sign in to mySAU…" → "Signed in" → "Fetching this term's course schedule…" → "Recalculating and reading your degree audit…" → "Saving to Flowsaic…".

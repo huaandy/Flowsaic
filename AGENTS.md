@@ -22,7 +22,7 @@ No database or migration change. A contract addition: `GET /me/connect-mysau/eve
   - **Verified live Dec 1** (Victor, user 5): it loaded the course schedule and the audit in 84 s, sign-in included.
   - The sign-in window is now 1280 px wide: at 520 px mySAU hid its Login button, so it wasn't clicked for the student. The second live run confirmed the automatic click.
   - In that run the course schedule's file never arrived (`csv_not_received`), while the audit loaded. Such an export is now tried once more in the same session, shown honestly as a retry line.
-  - **Keep it `false` until a run with the retry loads both exports**; `false` is the flow tested live Nov 24.
+  - **Third live run, Dec 1:** both exports loaded in 89 s, sign-in included, after a sign-in timeout was handled with Try again. The default is still `false` until Victor decides to switch it on.
 - **Phase 7:**
   - `frontend/e2e/demo-path.spec.ts` runs the whole demo path (sign in, dashboard, Connect, manual build with a conflict, Flow, save, reload) and deletes what it saved.
   - `npm run test:e2e` runs it live. `npm run test:e2e:demo` runs it in demo mode, on its own DEMO_MODE backend (8010) and Vite (8453).
