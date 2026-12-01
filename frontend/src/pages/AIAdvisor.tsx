@@ -96,7 +96,6 @@ export function AIAdvisor({ messages, loading, live, studentName, onSend, onStop
     {live.text
       ? <><span className="flow-streamed-text">{live.text}</span><FlowPulse label="Flow is writing" /></>
       : <LiveProgress state={live} />}
-    {live.text && live.slow && <p className="live-slow-note">Still working, this one’s a big plan…</p>}
     {drafts.map(step => step.status === 'active'
       ? <ScheduleCardSkeleton key={step.id} />
       : step.data?.proposal ? card(step.data.proposal as ApiProposal, `live-${step.id}`, false) : null)}

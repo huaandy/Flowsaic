@@ -69,7 +69,7 @@ Sign in as **1** (Andy Hua, Computer Science junior; any password). The record i
 | 9 | Reload the page, open Create Schedule's saved schedules | It's still there |
 | 10 | **Submit for approval** | Downloads a PDF for an academic advisor. Flowsaic doesn't submit or approve anything; the student and their advisor decide |
 
-**Timing:** Flow takes about 10–35 seconds a reply, and its status lines show what it's doing the whole time. "Still working, this one's a big plan…" after 20 seconds is normal. **Stop** (or Escape) cancels a reply and keeps what had arrived.
+**Timing:** Flow takes about 10–35 seconds a reply, and its status lines show what it's doing the whole time. A long plan can take up to a minute or more; the status lines keep showing what it's doing. **Stop** (or Escape) cancels a reply and keeps what had arrived.
 
 **Optional extras:**
 - Sign in as **2** (Aaron, freshman: a work shift blocks morning classes) or **3** (Victor, senior: only 4 courses left, so Auto-generate can't reach 12 credits).

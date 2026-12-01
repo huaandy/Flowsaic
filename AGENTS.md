@@ -30,6 +30,7 @@ No database or migration change. A contract addition: `GET /me/connect-mysau/eve
   - It calls the real Gemini, so it costs a few calls.
 - **Flow eval final result:** v2 **72/75 (96%), 0 failures** in hallucination, adversarial and privacy; persona test 5/5. See FLOW_EVAL_REPORT.md.
 - **The Gemini failure reasons** (out of credits, bad key, rate limit…) in logs and console are on this branch too. They were pushed after PR #13 merged, so `main` didn't have them.
+- **Andy (front end): the "Still working, this one's a big plan…" note is gone** (Victor's call). `useLiveProgress` no longer has a timer or a `slow` field, and `LiveProgress` no longer takes `slowNote`; while Flow works you see only its real steps, then its words.
 - **Two test gaps closed** (see AUDIT.md, "Dec 1: two test gaps closed"):
   - **Every route** now has a success case and, if it takes an id, its 404, in `test_db_integration.py::test_every_route_has_a_success_case_and_its_404s`. **A new route fails that test until you add it there** (the `/dev` pages excepted).
   - **Catalog course pages** are tested on three real saved pages (`backend/tests/fixtures/catalog_pages/`), checked against `data/course_info.csv`.
@@ -71,7 +72,7 @@ New endpoint `POST /ai/advisor/stream` (contract addition; the plain `POST /ai/a
 - **One live-progress layer for every long task.** Flow uses it now; Connect mySAU will in Phase 4. Don't build a second one.
   - **Backend, `app/live.py`:** a `LiveTask` with six event types only: `step_started {id, label, kind?, reset?}`, `step_done {id, ok, ...}`, `retry {n, label}`, `token {text}`, `error {code}`, `complete {result}`. Start work with `live.start(task, work)`; serve it with `live.sse_response(request, task)`. Listeners get a replay from the start. A closed stream cancels the task (`task.cancelled`).
   - **Front end:** `src/api/stream.ts` reads it (fetch, so a POST body works); `src/hooks/useLiveProgress.ts` turns events into state (`run`, `stop`, `reset`); `src/components/LiveProgress.tsx` renders the steps in an ARIA live region.
-- **Rule: no fake progress.** Every status line is emitted by the backend when that step really starts, never on a timer or as an animation pretending to work. The one timed text is the 20-second "Still working, this one's a big plan…", an honest elapsed-time note.
+- **Rule: no fake progress.** Every status line is emitted by the backend when that step really starts, never on a timer or as an animation pretending to work. (The 20-second "Still working, this one's a big plan…" note was removed Dec 1, Victor's call: only real steps show now.)
 - **Andy (AI Advisor page):**
   - Flow's chat now calls the stream (`App.tsx` `sendToFlow`, via `useLiveProgress`). Before the first words you see Flow's real steps, then the reply as it's written.
   - A schedule draft shows a skeleton card while the checker runs, then fills in once it validates. The Save and Open buttons arrive with the final message.

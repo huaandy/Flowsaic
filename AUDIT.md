@@ -173,7 +173,7 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   - **Reply text:** streams from Gemini's stream through a `StreamGuard`, which holds back the last two words, so invented codes, other students' names, the `{first_name}` token and the "Quick replies:" line never flash on screen. The `complete` event's reply is the final word.
   - **Schedule drafts:** a skeleton card shows while the checker runs, and the card fills in when the draft validates. A draft that fails never fills a card.
   - **Stop:** Stop (or Escape) aborts the stream. The backend sees the closed stream, stops at its next check and logs `stopped: true`. The page keeps the words and checked cards that had arrived.
-  - **20-second note:** "Still working, this one's a big plan…" after 20 s. It's an elapsed-time note, not progress.
+  - **20-second note:** "Still working, this one's a big plan…" after 20 s, an elapsed-time note, not progress. Removed Dec 1 (Victor's call): only real steps show.
   - **Motion:** the pulse and shimmer stop under `prefers-reduced-motion` and Settings > Reduce motion.
 - **Measured live** (`gemini-3.8-flash`, demo user 1, "about 15 hours with no Friday classes"): first status line 0.4 s; the first Gemini call ~9.4 s; card validated 15.9 s; first token 18.9 s; done 20.8 s (one run). In the browser, a run that searched 3 times took 34 s, and the 20 s note showed. A no-tool answer took 11 s. Stop takes effect at the next streamed chunk, because a Gemini call already in flight can't be interrupted.
 - **Tests:** backend `test_live.py` (47: events, replay, crash handling, owner checks, the SSE format, StreamGuard against 25 random chunkings, live turns, Stop, the endpoint). Front end: `stream.test.ts`, `useLiveProgress.test.ts`, `AIAdvisor.test.tsx` (23 more). Checked in the browser through Vite's proxy, so SSE isn't buffered.
@@ -273,7 +273,7 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   | Flow: first token, "15 hours, no Fridays" | 18.9 s (card validated 15.9 s, done 20.8 s; Phase 3) |
   | Flow: no-tool answer | ~11 s |
   | Flow: median reply across the 75 eval cases (final v2) | 11.3 s (the Nov 30 run: v2 15.1 s, v1 14.2 s) |
-  | Flow: slowest cases (multi-semester plans) | 50–90 s (the 20 s "Still working" note covers them) |
+  | Flow: slowest cases (multi-semester plans) | 50–90 s (Flow's real steps keep showing) |
   | Flow: saved demo answer (Gemini down, demo mode) | ~4 s |
   | Auto-generate | ~3 s (Nov 18) |
   | Connect mySAU, per export (course schedule / audit), from clicking Connect, incl. the student's sign-in | avg 71 s / 72 s, range 51–173 s (14 and 13 runs) |

@@ -36,7 +36,7 @@ export function summarize(outcome: Outcome): ConnectSummary {
 }
 
 export function ConnectModal({ onClose, onFinished }: { onClose: () => void; onFinished: (summary: ConnectSummary) => void }) {
-  const live = useLiveProgress<Outcome>(0)
+  const live = useLiveProgress<Outcome>()
   const [phase, setPhase] = useState<'intro' | 'running' | 'done'>('intro')
   const [result, setResult] = useState<ConnectSummary | null>(null)
   const firstButton = useRef<HTMLButtonElement>(null)
@@ -80,11 +80,11 @@ export function ConnectModal({ onClose, onFinished }: { onClose: () => void; onF
       </div>
       {phase === 'running' && <>
         {live.state.steps.length === 0 && <p className="connect-note">Opening the SAU sign-in window…</p>}
-        <LiveProgress state={live.state} slowNote="" />
+        <LiveProgress state={live.state} />
         <p className="connect-note">Keep this page open. The sign-in window closes by itself once you’re signed in.</p>
       </>}
       {phase === 'done' && result && <>
-        {live.state.steps.length > 0 && <LiveProgress state={live.state} slowNote="" />}
+        {live.state.steps.length > 0 && <LiveProgress state={live.state} />}
         <p className={`connect-result ${result.ok ? 'ok' : 'failed'}`} role="status">{result.message}</p>
       </>}
       <div className="event-dialog-actions">

@@ -94,16 +94,4 @@ describe('useLiveProgress', () => {
     expect(final?.status).toBe('stopped')
     expect(final?.text).toBe('Partial ')
   })
-
-  it('after 20 s it notes that it is still working (an elapsed-time note, not progress)', async () => {
-    vi.useFakeTimers()
-    let finish: (() => void) | undefined
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({ start(controller) { finish = () => controller.close() } }), { status: 200 })))
-    const { result } = renderHook(() => useLiveProgress())
-    act(() => { void result.current.run('/x', {}) })
-    expect(result.current.state.slow).toBe(false)
-    await act(async () => { vi.advanceTimersByTime(20_001) })
-    expect(result.current.state.slow).toBe(true)
-    await act(async () => { finish?.() })
-  })
 })

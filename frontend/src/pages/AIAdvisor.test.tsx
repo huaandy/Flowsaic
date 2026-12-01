@@ -61,9 +61,10 @@ describe('AIAdvisor live reply', () => {
     expect(onStop).toHaveBeenCalledTimes(2)
   })
 
-  it('shows the 20-second note only when the hook says so', () => {
-    page({ slow: true, steps: [{ id: 'gemini-1', label: 'Thinking it through…', status: 'active' }] })
-    expect(screen.getByText('Still working, this one’s a big plan…')).toBeTruthy()
+  it('shows no timed "still working" note, only the real steps', () => {
+    page({ steps: [{ id: 'gemini-1', label: 'Thinking it through…', status: 'active' }] })
+    expect(screen.getByText('Thinking it through…')).toBeTruthy()
+    expect(screen.queryByText(/Still working/)).toBeNull()
   })
 
   it('marks a stopped reply and keeps its text', () => {
