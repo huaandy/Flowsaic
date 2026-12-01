@@ -99,17 +99,29 @@ def loading_text(fetch: set[str]) -> dict[str, str]:
             "keep": "Keep this window open. It closes by itself when it's done."}
 
 
+def bring_back(page) -> None:
+    """Show `page` (the loading-screen tab) again. Cosmetic only: never fails an export."""
+    try:
+        page.bring_to_front()
+    except Exception:
+        pass
+
+
 def keep_in_front(page) -> Callable:
-    """A context 'page' handler: when an export opens a new tab (the audit's Printable Degree Audit
-    link does), switch straight back to the loading-screen tab. Seen live Dec 1: Chromium showed
-    the new tab, still blank while mySAU built the PDF, instead of the loading screen. The file is
-    captured from the network (capture_file), which works the same in a background tab."""
-    def front(_new_page) -> None:
-        try:
-            page.bring_to_front()
-        except Exception:
-            pass  # cosmetic only: never fail an export over which tab is showing
-    return front
+    """A context 'page' handler: when an export opens a new tab, switch straight back to the
+    loading-screen tab, and again each time that tab loads or navigates, since a tab can take the
+    focus again later. Seen live Dec 1: the exports open two tabs (one opening as the PDF was being
+    built), and Chromium showed them, blank, instead of the loading screen. capture_file also
+    switches back while it waits. The files are captured from the network, which works the same
+    in a background tab."""
+    def watch(new_page) -> None:
+        bring_back(page)
+        for event in ("domcontentloaded", "load", "framenavigated"):
+            try:
+                new_page.on(event, lambda *_: bring_back(page))
+            except Exception:
+                pass
+    return watch
 
 
 def show_loading_screen(context, page, fetch: set[str]) -> None:
@@ -232,6 +244,8 @@ def capture_file(context, page, kind: str, click: Callable[[], None]) -> bytes:
         deadline = time.monotonic() + CAPTURE_TIMEOUT_SECONDS
         while "body" not in captured and time.monotonic() < deadline:
             page.wait_for_timeout(500)
+            if len(context.pages) > 1:
+                bring_back(page)  # a tab the export opened mustn't hide the loading screen
     finally:
         # ignoreErrors: handlers still running for in-flight requests can't fail the next step.
         context.unroute_all(behavior="ignoreErrors")

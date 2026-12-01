@@ -337,3 +337,49 @@ def test_switching_tabs_back_can_never_fail_an_export():
             raise RuntimeError("Target page, context or browser has been closed")
 
     connect.keep_in_front(Closed())(object())  # no exception
+
+
+def test_a_new_tab_that_loads_or_navigates_later_is_sent_back_again():
+    # Live, Dec 1 (second run): the exports open two tabs, and a tab can take the focus after it
+    # opens. Each later load or navigation of a new tab switches back to the loading screen too.
+    fronted, listeners = [], {}
+
+    class Main:
+        def bring_to_front(self):
+            fronted.append(1)
+
+    class NewTab:
+        def on(self, event, handler):
+            listeners[event] = handler
+
+    connect.keep_in_front(Main())(NewTab())
+    assert len(fronted) == 1 and set(listeners) == {"domcontentloaded", "load", "framenavigated"}
+    for handler in listeners.values():
+        handler(object())
+    assert len(fronted) == 4
+
+
+def test_waiting_for_a_file_keeps_the_loading_screen_in_front(monkeypatch):
+    # The belt to the braces above: while capture_file waits, any extra tab means switch back.
+    fronted, waits = [], []
+
+    class Context:
+        pages = ["main", "pdf tab"]
+
+        def route(self, pattern, handler):
+            pass
+
+        def unroute_all(self, behavior=None):
+            pass
+
+    class Main:
+        def wait_for_timeout(self, ms):
+            waits.append(ms)
+
+        def bring_to_front(self):
+            fronted.append(1)
+
+    monkeypatch.setattr(connect, "CAPTURE_TIMEOUT_SECONDS", 0.05)
+    with pytest.raises(ConnectError, match="pdf_not_received"):
+        connect.capture_file(Context(), Main(), "pdf", lambda: None)
+    assert waits and len(fronted) == len(waits)
