@@ -28,6 +28,12 @@ describe('reduceLive', () => {
     expect(state.text).toBe('')
   })
 
+  it('a step can finish under a new name', () => {
+    const state = fold([{ type: 'step_started', id: 'sign_in', label: 'Waiting for you to sign in to mySAU…' },
+      { type: 'step_done', id: 'sign_in', ok: true, label: 'Signed in' }])
+    expect(state.steps[0]).toMatchObject({ label: 'Signed in', status: 'done' })
+  })
+
   it('keeps step data, like a validated schedule card', () => {
     const proposal = { name: 'Plan' } as never
     const state = fold([{ type: 'step_started', id: 't', label: 'x', kind: 'schedule' }, { type: 'step_done', id: 't', ok: true, proposal }])

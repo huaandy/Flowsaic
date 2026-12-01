@@ -413,8 +413,11 @@ def run_exports(context, page, fetch: set[str], status: Callable[[str], None], r
 # The Phase 4 flow (MYSAU_HEADLESS_SCRAPE=true): a small sign-in window that closes as soon as the
 # student is signed in, then the exports in a headless browser. Only mySAU's own cookies cross
 # over, in memory; Microsoft's and Duo's never leave the sign-in window.
-SIGN_IN_WINDOW_ARGS = ["--window-size=540,760"]
-SIGN_IN_VIEWPORT = {"width": 520, "height": 680}
+# Desktop width on purpose: at 520 px mySAU switches to its phone layout and hides the Login button
+# in a menu, so it couldn't be clicked for the student (live test, Dec 1). 1280 is the width the
+# one-window flow used, where the click works.
+SIGN_IN_WINDOW_ARGS = ["--window-size=1300,820"]
+SIGN_IN_VIEWPORT = {"width": 1280, "height": 720}
 HANDOFF_DOMAIN = "saumag.edu"
 
 

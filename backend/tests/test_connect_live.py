@@ -118,6 +118,11 @@ def test_the_setting_picks_the_flow_and_defaults_to_the_tested_one(monkeypatch):
     assert calls == ["headed", "headless"]
 
 
+def test_the_sign_in_window_is_wide_enough_for_mysaus_desktop_login_button():
+    # Live test Dec 1: at 520 px mySAU's phone layout hid Login, so it wasn't clicked for the student.
+    assert connect.SIGN_IN_VIEWPORT["width"] >= 1200
+
+
 def test_the_new_flow_never_writes_or_keeps_a_session():
     source = open(connect.__file__, encoding="utf-8").read()
     body = source[source.index("def sign_in("):source.index("def run_browser(")] + \

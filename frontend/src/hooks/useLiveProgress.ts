@@ -32,7 +32,9 @@ export function reduceLive<T>(state: LiveState<T>, event: ApiLiveEvent): LiveSta
       }
     case 'step_done': {
       const { type: _type, id, ok, ...data } = event
-      return { ...state, steps: state.steps.map(step => step.id === id ? { ...step, status: ok ? 'done' : 'failed', data } : step) }
+      // A step can finish under a new name ("Waiting for you to sign in…" -> "Signed in").
+      const label = typeof data.label === 'string' ? data.label : undefined
+      return { ...state, steps: state.steps.map(step => step.id === id ? { ...step, label: label ?? step.label, status: ok ? 'done' : 'failed', data } : step) }
     }
     case 'retry':
       return { ...state, retries: [...state.retries, { n: event.n, label: event.label }] }

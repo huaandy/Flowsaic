@@ -236,7 +236,11 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   - The exports then run in a headless browser.
   - Only mySAU's own cookies (`*.saumag.edu`) cross over, in memory, and our copy is dropped right after. Microsoft and Duo cookies never leave the sign-in window. `storage_state` is never called, and nothing is written; the existing privacy test that bans it still passes.
   - If mySAU doesn't accept the handed-over session, the connect fails as `signed_out` instead of guessing.
-  - **Not verified live yet:** that needs a real SAU sign-in. Until then the default is the Nov 24 tested flow.
+  - **Verified live Dec 1** (user 5, Victor signing in): the sign-in window closed by itself after sign-in, then the headless exports loaded the course schedule (1,345 sections) and the degree audit (68 rows). 84 s in all, sign-in included.
+  - **Two fixes from that run:**
+    - The window was 520 px wide, where mySAU's phone layout hides the Login button, so it had to be clicked by hand. It's now 1280 px, the width where the one-window flow clicks it.
+    - The first step kept its "Waiting…" wording after sign-in; it now says "Signed in".
+  - The wider window still needs one more live check. Until then the default stays the Nov 24 flow.
 - **Live progress** on the Phase 3 layer (`run.py` `LiveSteps`):
   - `POST /me/connect-mysau` returns `task_id`; `GET /me/connect-mysau/events/{task_id}` streams it, owner only (another student gets 404).
   - Steps: "Waiting for you to sign in to mySAU…" → "Signed in" → "Fetching this term's course schedule…" → "Recalculating and reading your degree audit…" → "Saving to Flowsaic…".
