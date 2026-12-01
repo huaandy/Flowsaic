@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from app import progress
 from app.auth import ApiError, current_student_id
+from app.config import get_settings
 from app.db import SessionLocal
 from app.models import CompletedCourse, Course, DegreePlan, Student, StudentRequirement
 from app.mysau import run as mysau_run
@@ -152,7 +153,11 @@ class ConnectRequest(BaseModel):
 
 
 class ConnectStarted(BaseModel):
+    """runs: one per export to poll. demo_mode true: nothing was started (DEMO_MODE uses the data
+    already saved on this laptop, so there's no browser or sign-in)."""
+
     runs: list[RunStarted]
+    demo_mode: bool = False
 
 
 def _number(value) -> float | None:
@@ -268,6 +273,11 @@ def audit(student_id: uuid.UUID = Depends(current_student_id)):
 @router.post("/connect-mysau", status_code=202, response_model=ConnectStarted)
 def connect_mysau(body: ConnectRequest | None = None, student_id: uuid.UUID = Depends(current_student_id)):
     fetch = list(dict.fromkeys((body or ConnectRequest()).fetch))
+    if get_settings().demo_mode:
+        # Demo mode never opens the mySAU browser: SAU's site, Duo or the Wi-Fi may be down. The
+        # course schedule already saved on this laptop is used as is (re-importing the older
+        # committed file would mark newer sections inactive), and nothing is written.
+        return {"runs": [], "demo_mode": True}
     try:
         run_ids = mysau_run.start_connect(student_id, fetch)
     except mysau_run.StudentNotFound:

@@ -1,7 +1,7 @@
 // The one way the frontend talks to the backend. Every call goes to /api/... on this origin
 // (Vite forwards it to FastAPI), with the session cookie. Errors are { error: code }.
 import type {
-  ApiAdvisorReply, ApiAdvisorTurn, ApiCheckResult, ApiCompletedCourse, ApiCourseDetail, ApiCourseList, ApiEvent,
+  ApiAdvisorReply, ApiAdvisorTurn, ApiHealth, ApiCheckResult, ApiCompletedCourse, ApiCourseDetail, ApiCourseList, ApiEvent,
   ApiEventIn, ApiPreferences, ApiProgress, ApiRefreshRun, ApiRun, ApiSaveSchedule, ApiScheduleDetail,
   ApiScheduleSummary, ApiSearch, ApiSettings, ApiStudent, ApiSuggestRequest, ApiSuggestResult, ApiTerm,
   CourseQuery, Uuid,
@@ -128,8 +128,10 @@ export const api = {
   // the student's record
   progress: () => get<ApiProgress>('/me/progress'),
   completedCourses: () => get<ApiCompletedCourse[]>('/me/completed-courses'),
-  connectMysau: () => post<{ runs: ApiRun[] }>('/me/connect-mysau', { fetch: ['sections', 'audit'] }),
+  // demo_mode true: nothing started (DEMO_MODE uses the data saved on this laptop; no browser, no sign-in).
+  connectMysau: () => post<{ runs: ApiRun[]; demo_mode?: boolean }>('/me/connect-mysau', { fetch: ['sections', 'audit'] }),
   refreshRun: (id: Uuid) => get<ApiRefreshRun>(`/data/refresh/${id}`),
+  health: () => get<ApiHealth>('/health'),
 
   // catalog
   terms: () => get<ApiTerm[]>('/terms'),

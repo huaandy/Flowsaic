@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     # the demo so nothing but the product answers. Even when on, their data needs a sign-in.
     dev_pages: bool = True
 
+    # Demo mode (Phase 5): the Dec 7 demo must work even if SAU's sites, Duo or the Wi-Fi fail.
+    # On: no requests to SAU at startup, Connect mySAU uses the data already saved on this
+    # laptop (no browser, no sign-in), and Flow answers the scripted demo prompts from saved
+    # answers if Gemini can't be reached. Everything else works exactly as usual.
+    demo_mode: bool = False
+
     # Flow (Phase 2). The system prompt version: a file backend/prompts/flow_system_<version>.md.
     flow_prompt_version: str = "v2"
     # One JSON line per Flow turn and guardrail trigger, content-free (app/guardrails.py).

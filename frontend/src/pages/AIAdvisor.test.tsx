@@ -73,3 +73,10 @@ describe('AIAdvisor live reply', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
   })
 })
+
+describe('AIAdvisor saved answers (demo mode)', () => {
+  it('says plainly when an answer is a saved one', () => {
+    page({}, { loading: false, messages: [{ role: 'user', text: 'Build me about 15 hours' }, { role: 'ai', text: 'Here is a draft.', cached: true }] })
+    expect(screen.getByText(/Saved answer: Flow can’t reach its AI service right now/)).toBeTruthy()
+  })
+})

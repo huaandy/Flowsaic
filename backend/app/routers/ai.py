@@ -76,6 +76,7 @@ class AdvisorReply(BaseModel):
     tools_used: list[str]
     prompt_version: str = Field(default="v2", description="The system prompt version that wrote this reply")
     degraded: bool = Field(default=False, description="true = Gemini was unreachable; the reply says so")
+    cached: bool = Field(default=False, description="true = a saved demo answer (DEMO_MODE, Gemini unreachable)")
 
 
 class Block(BaseModel):

@@ -1246,3 +1246,10 @@ html[data-theme="dark"] .advisor-chat .composer .flow-stop-button{background:var
 @media (prefers-reduced-motion: reduce){.flow-pulse i,.skeleton-bar{animation:none}.flow-pulse i{opacity:.8;transform:none}}
 html.reduce-motion .flow-pulse i,html.reduce-motion .skeleton-bar{animation:none}
 html.reduce-motion .flow-pulse i{opacity:.8;transform:none}
+
+/* Demo mode (Phase 5): a small header badge so the presenter can see demo mode is on, and the
+   note under a saved Flow answer. Colors meet WCAG AA contrast on their backgrounds. */
+.demo-badge{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:999px;background:#fff4e5;color:#8a4b0f;border:1px solid #f3c58f;font-size:12px;font-weight:700;letter-spacing:.2px}
+.flow-cached-note{display:block;margin-top:8px;padding:7px 9px;border-radius:8px;background:#f3f6fb;color:#465569;font-size:12px;line-height:1.45}
+html[data-theme="dark"] .demo-badge{background:#3d2a1b;color:#f8c68f;border-color:#7a5129}
+html[data-theme="dark"] .flow-cached-note{background:#26324a;color:#c8d3e6}

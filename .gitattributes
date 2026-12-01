@@ -5,3 +5,5 @@
 *.ps1 text eol=crlf
 # Shell scripts must keep Unix line endings or sh refuses them.
 *.sh text eol=lf
+# Windows batch files need Windows line endings too.
+*.bat text eol=crlf

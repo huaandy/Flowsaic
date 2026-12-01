@@ -139,7 +139,8 @@ def start_public_refresh(
 
 def startup_refresh() -> None:
     """Called in a background thread at app startup. Never raises."""
-    if not get_settings().public_refresh_on_startup:
+    settings = get_settings()
+    if not settings.public_refresh_on_startup or settings.demo_mode:  # demo mode: never call SAU
         return
     try:
         # Cut-off runs are marked failed just before this, on every start (main.startup_runs).

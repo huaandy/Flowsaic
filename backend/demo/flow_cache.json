@@ -1,0 +1,104 @@
+{
+  "about": "Saved Flow answers for DEMO_MODE when Gemini is unreachable. Demo user 1 only (made-up record). Written by scripts/record_flow_cache.py; cards are re-checked at use.",
+  "recorded_at": "2026-12-01T01:16:16+00:00",
+  "model": "gemini-3.8-flash",
+  "prompt_version": "v2",
+  "answers": [
+    {
+      "student_email": "andy.hua@demo.flowsaic.test",
+      "prompt": "Help me build my schedule for next semester. Pick courses that keep me on track for my degree, and ask me anything you need to know.",
+      "prompt_version": "v2",
+      "text": "Here is a 15-credit draft for Spring 2027 to keep you moving forward on your degree requirements:\n\n- CSCI 3233 Theory of Computation (required core)\n- CSCI 4133 Operating Systems (required core)\n- CSCI 4153 Software Engineering (required core)\n- MATH 2753 Linear Algebra (required math)\n- CSCI 4353 Deep Learning (upper-level CS elective)\n\nThis schedule knocks out three major requirements, your linear algebra requirement, and starts on your upper-level electives. It also keeps your Monday, Wednesday, and Friday afternoons completely free after 14:00 for your extracurricular commitments, and leaves your Tuesday study block open.\n\nWould you prefer a different elective, or would you like to aim for 12 credits instead?",
+      "suggestions": [
+        "Swap the elective",
+        "Try 12 credits instead",
+        "Looks good, what next?"
+      ],
+      "proposals": [
+        {
+          "name": "Spring 2027: Core CS & Elective (15 credits)",
+          "explanation": "This 15-credit draft covers three core CS requirements, required Linear Algebra, and a CS elective while keeping your MWF afternoon commitments completely free.",
+          "sections": [
+            "MATH 2753-001",
+            "CSCI 3233-001",
+            "CSCI 4133-001",
+            "CSCI 4153-001",
+            "CSCI 4353-001"
+          ]
+        }
+      ]
+    },
+    {
+      "student_email": "andy.hua@demo.flowsaic.test",
+      "prompt": "Review my degree progress. What do I still need?",
+      "prompt_version": "v2",
+      "text": "You have 64 credits completed and 12 in progress toward your 120-hour Computer Science BS. Your University Requirement, General Education, and unrestricted electives are complete.\n\nHere is what you have left:\n\n- **Computer Science Core (25 hours)**: CSCI 3143, CSCI 3233, CSCI 3703, CSCI 4133, CSCI 4143, CSCI 4153, CSCI 4203, CSCI 4922, and CSCI 4932\n- **CS/DS/Math Electives (15–17 hours)**: Upper-level electives in CSCI, DSCI, or MATH\n- **Mathematics (6 hours)**: MATH 2753 Linear Algebra, plus either MATH 3043 or MATH 4073\n- **Physics (4 hours)**: PHYS 2003/2001 or PHYS 2203/2201 (lecture and lab)\n- **Other Requirements (3 hours)**: ENGL 3023 Technical Writing\n\nWould you like to build a draft schedule for Spring 2027?",
+      "suggestions": [
+        "Build Spring 2027 schedule",
+        "What can I take next term?",
+        "Plan my remaining semesters"
+      ],
+      "proposals": []
+    },
+    {
+      "student_email": "andy.hua@demo.flowsaic.test",
+      "prompt": "What courses should I take next semester?",
+      "prompt_version": "v2",
+      "text": "Here is a balanced 15-credit schedule for Spring 2027 that targets your remaining core requirements:\n\n- CSCI 3233 Theory of Computation\n- CSCI 4133 Operating Systems\n- CSCI 4153 Software Engineering\n- MATH 2753 Linear Algebra\n- PHYS 2203 University Physics I\n\nThis plan keeps all your Monday, Wednesday, and Friday afternoons completely free after 2:00 pm for your extracurricular commitments, and leaves your Tuesday study hour untouched. Note that the 1-credit lab PHYS 2201 University Physics I Lab conflicts with CSCI 4133 this term, so you can pair the lab in a later semester or swap in an elective like CSCI 4353 Deep Learning instead.",
+      "suggestions": [
+        "Swap physics for an elective",
+        "Make it 12 credits",
+        "Looks good to save"
+      ],
+      "proposals": [
+        {
+          "name": "Spring 2027: Core CS, Math & Physics (15 credits)",
+          "explanation": "Covers four core major requirements and University Physics I while keeping your afternoons and extracurricular commitments completely open.",
+          "sections": [
+            "CSCI 3233-001",
+            "CSCI 4133-001",
+            "CSCI 4153-001",
+            "MATH 2753-001",
+            "PHYS 2203-001"
+          ]
+        }
+      ]
+    },
+    {
+      "student_email": "andy.hua@demo.flowsaic.test",
+      "prompt": "Help me explore electives that fit my interests.",
+      "prompt_version": "v2",
+      "text": "You need 15–17 hours of upper-level CS, Data Science, or Math electives. For Spring 2027, you meet the prerequisites for several options across different areas:\n\n- **AI & Data Science:** CSCI 4353 Deep Learning, DSCI 4013 Data Mining and Visualization\n- **Cybersecurity:** CSCI 4223 Cyber Forensics\n- **Graphics & Gaming:** CSCI 3053 Fundamentals of Game Programming I, CSCI 4163 Computer Graphics\n- **Mathematics:** MATH 3033 Differential Equations\n\nThere is also CSCI 3903 Special Topics in Computer Science, which requires instructor permission.\n\nWhich of these areas interests you most, or do you have a specific career path in mind?",
+      "suggestions": [
+        "AI and Data Science",
+        "Cybersecurity",
+        "Game Development"
+      ],
+      "proposals": []
+    },
+    {
+      "student_email": "andy.hua@demo.flowsaic.test",
+      "prompt": "Build me about 15 hours with no Friday classes",
+      "prompt_version": "v2",
+      "text": "Here is a 15-credit draft for Spring 2027 with no Friday classes:\n\n- CSCI 3143 Network Security (TR 3:40–5:00 pm)\n- CSCI 3233 Theory of Computation (TR 9:30–10:50 am)\n- CSCI 4133 Operating Systems (TR 2:10–3:30 pm)\n- CSCI 4153 Software Engineering (MW 12:40–2:00 pm)\n- MATH 2753 Linear Algebra (TR 12:40–2:00 pm)\n\nAll five courses are required for your degree and leave your Monday and Wednesday afternoon extracurricular blocks open. \n\nOne note: CSCI 3143 runs until 5:00 pm on Tuesdays and Thursdays, which overlaps your flexible Tuesday 4:00–5:00 pm study block.",
+      "suggestions": [
+        "Try for 12 credits",
+        "Swap CSCI 3143",
+        "Looks good to save"
+      ],
+      "proposals": [
+        {
+          "name": "Spring 2027: 15 credits, no Fridays",
+          "explanation": "Covers 15 required credits across Computer Science and Math with no Friday classes, fitting around your Monday and Wednesday extracurricular commitments.",
+          "sections": [
+            "CSCI 3143-001",
+            "CSCI 3233-001",
+            "CSCI 4133-001",
+            "CSCI 4153-001",
+            "MATH 2753-001"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -7,7 +7,7 @@ import type { LiveState } from '../hooks/useLiveProgress'
 
 /** One chat turn. Flow's turns keep `memory` (what goes back in history: the text plus the schedules shown).
  * `stopped`: the student pressed Stop; the text is what had arrived by then. */
-export type AdvisorMessage = { role: 'user' | 'ai'; text: string; memory?: string; proposals?: ApiProposal[]; suggestions?: string[]; error?: boolean; stopped?: boolean }
+export type AdvisorMessage = { role: 'user' | 'ai'; text: string; memory?: string; proposals?: ApiProposal[]; suggestions?: string[]; error?: boolean; stopped?: boolean; cached?: boolean }
 
 /** A schedule card that is still being checked (Phase 3): the shape of the real card, no content. */
 function ScheduleCardSkeleton() {
@@ -107,6 +107,7 @@ export function AIAdvisor({ messages, loading, live, studentName, onSend, onStop
       ? <div className="flow-welcome-screen"><div className="message ai flow-welcome">{welcome}</div><div className="flow-suggestions"><button onClick={() => send(STARTERS.degree)}><span className="soft-icon blue"><Icon name="chart" /></span><strong>Review My Degree</strong><small style={{ fontSize: 15 }}>Check progress and requirements</small></button><button onClick={() => send(STARTERS.semester)}><span className="soft-icon purple"><Icon name="layers" /></span><strong>Plan Next Semester</strong><small style={{ fontSize: 15 }}>Choose courses that move you forward</small></button><button onClick={() => send(STARTERS.schedule)}><span className="soft-icon orange"><Icon name="calendar" /></span><strong>Build My Schedule</strong><small style={{ fontSize: 15 }}>Fit classes around commitments</small></button><button onClick={() => send(STARTERS.courses)}><span className="soft-icon mint"><Icon name="book" /></span><strong>Explore Courses</strong><small style={{ fontSize: 15 }}>Compare options and sections</small></button></div></div>
       : <>{messages.map((message, index) => <div className={`flow-message-row ${message.role}`} key={index}><div className={`message ${message.role}`}>{message.text}
         {message.stopped && <small className="flow-stopped-note">Stopped. Send a message to pick up from here.</small>}
+        {message.cached && <small className="flow-cached-note">Saved answer: Flow can’t reach its AI service right now, so this is an answer it wrote earlier. Its schedule card was checked again just now.</small>}
         {message.proposals?.map((proposal, proposalIndex) => card(proposal, `${index}-${proposalIndex}`))}
         {message.role === 'ai' && index === messages.length - 1 && !loading && followUps.length > 0 && <div className="flow-follow-ups">{followUps.map(label => <button key={label} onClick={() => send(label)}>{label}</button>)}</div>}
       </div></div>)}

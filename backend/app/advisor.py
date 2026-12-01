@@ -178,6 +178,8 @@ class AdvisorData:
     other_names: Callable[[], list[str]] = lambda: []
     # The student's own first and last name: removed from their messages before Gemini sees them.
     own_names: list[str] = field(default_factory=list)
+    # Which demo student this is, for saved demo answers (app/demo_cache.py). Never sent to Gemini.
+    student_email: str = ""
 
 
 def _hours(value) -> str:
@@ -812,6 +814,10 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
         """Tool rounds until Flow answers in text (or the step limit or budget is reached)."""
         for step in range(limit):
             last = step == limit - 1 or over_budget()
+            if last and step > 0 and contents[-1].role == "user":
+                # A forced final call (out of steps, time or tokens) has no tools; say so, or the model
+                # may answer with one more tool call that can't run and no text (seen live Nov 30).
+                contents[-1].parts.append(types.Part.from_text(text=ANSWER_NOW))
             response = generate(final_config if last else config)
             calls = [] if last else (response.function_calls or [])
             if not calls:
@@ -833,8 +839,9 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
 
     try:
         text = steps(MAX_STEPS)
-        if not text and not over_budget():
+        if not text:
             # One more try, plainly asking for an answer (the model sometimes stops without text).
+            # Even past the deadline: one more bounded call beats "Sorry, I couldn't answer".
             contents.append(types.Content(role="user", parts=[types.Part.from_text(text=ANSWER_NOW)]))
             text = (generate(final_config).text or "").strip()
         if text and guardrails.claims_unavailable(text, tools.used) and not over_budget():
@@ -968,6 +975,7 @@ def load_advisor_data(student_id: uuid.UUID, client: genai.Client) -> AdvisorDat
         context = checker.load_student_context(session, student_id)
         term = session.scalar(select(Term).where(Term.is_current_registration.is_(True)))
         first_name, classification = first_name_for(student), student.classification
+        student_email = student.email
         # Removed from the student's own messages before Gemini sees them (none for a placeholder).
         own_names = student.name.split()[:1] + student.name.split()[-1:] if first_name != UNKNOWN_NAME else []
     student_progress = progress.load_progress(student_id)
@@ -1017,7 +1025,7 @@ def load_advisor_data(student_id: uuid.UUID, client: genai.Client) -> AdvisorDat
         term_name=term.name if term else None, load_sections=load_sections, course_details=course_details,
         search=lambda query, codes: search_courses(client, query, codes), offered_codes=offered,
         related_courses=related_courses, preferences=saved_preferences,
-        known_codes=known_codes, other_names=other_names, own_names=own_names,
+        known_codes=known_codes, other_names=other_names, own_names=own_names, student_email=student_email,
     )
 
 
@@ -1043,14 +1051,24 @@ def advise(student_id: uuid.UUID, message: str, history: list[dict], *, live=Non
     try:
         client = get_client()
     except RuntimeError:  # no API key: the same graceful reply as an outage
-        return unavailable_reply()
+        client = None
     if live is not None:
         live.step_started("record", "Reading your degree map…")
     data = load_advisor_data(student_id, client)
     if live is not None:
         live.step_done("record")
     try:
+        if client is None:
+            raise AdvisorUnavailable("ai_unavailable")
         return run_flow(data, message, history, client=client, model=settings.gemini_model, live=live, present=present)
     except (AdvisorUnavailable, *GEMINI_ERRORS):
+        # Demo mode: a scripted demo prompt gets its saved answer (cards re-checked); anything else,
+        # or outside demo mode, gets Flow's calm "can't reach my tools" reply.
+        if settings.demo_mode:
+            from app import demo_cache
+
+            saved = demo_cache.cached_answer(data, data.student_email, message, prompts.active_version())
+            if saved is not None:
+                return saved
         return unavailable_reply(data.first_name)
 

@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import logging
 
-from app import demo_seed, refresh
+from app import demo_seed, health, refresh
 from app.auth import ApiError
 from app.config import get_settings
 from app.routers import ai, auth, catalog, connect, data, dev, lab, me, planning, schedules
@@ -44,9 +44,14 @@ def mark_interrupted_runs_on_startup() -> None:
 
 def startup_runs() -> None:
     """In order, in one background thread: mark cut-off runs failed first, so the refresh
-    started next (which creates new 'running' rows) is never caught by it."""
+    started next (which creates new 'running' rows) is never caught by it. Then the startup
+    check prints what's ready (Phase 5), so the start.cmd window says plainly if something isn't."""
     mark_interrupted_runs_on_startup()
     refresh.startup_refresh()
+    try:
+        print(health.report(health.run_checks()), flush=True)
+    except Exception as error:  # the report is a help, never a reason to stop
+        log.warning("startup check skipped (%s)", type(error).__name__)
 
 
 @asynccontextmanager
@@ -125,6 +130,12 @@ def home_page() -> RedirectResponse:
     return RedirectResponse("/dev")
 
 
-@app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+@app.get("/health", responses={503: {"description": "The database can't be reached"}})
+def health_check() -> JSONResponse:
+    """What's ready: { status: ok | degraded | down, demo_mode, checks: [{ name, ok, detail }] }.
+    "down" = a critical check failed (no course data, no demo students...). The HTTP status is
+    503 only when the database can't be reached: start.ps1 and Playwright wait for a 2xx here to
+    know the backend is up, and it is. No login needed; nothing in it is secret."""
+    checks = health.run_checks()
+    database_down = any(c.name == "Database" and "can't connect" in c.detail for c in checks)
+    return JSONResponse(status_code=503 if database_down else 200, content=health.summary(checks))

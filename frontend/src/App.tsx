@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, onUnauthorized, saveFile } from './api/client'
 import { DEFAULT_SETTINGS, MOCK_PREFERENCE_DEFAULTS, type EventDraft, type MockPreferenceFields, classEvents, defaultSection, draftSection, eventDraftToApi, eventToUi, preferencesToApi, preferencesToUi, settingsToApi, settingsToUi } from './api/adapters'
-import { friendlyError } from './api/errors'
+import { connectErrorText, friendlyError } from './api/errors'
 import type { ApiAdvisorReply, ApiCatalogCourse, ApiCompletedCourse, ApiEvent, ApiPreferences, ApiProgress, ApiProposal, ApiScheduleDetail, ApiScheduleSection, ApiScheduleSummary, ApiSearchResult, ApiStudent, ApiTerm } from './api/types'
 import { HeaderSearch } from './components/HeaderSearch'
 import { Icon } from './components/Icon'
@@ -84,6 +84,7 @@ function App() {
   const [flowMessages, setFlowMessages] = useState<AdvisorMessage[]>([])
   const [flowLoading, setFlowLoading] = useState(false)
   const flowLive = useLiveProgress<ApiAdvisorReply>() // Flow's streamed reply (Phase 3)
+  const [demoMode, setDemoMode] = useState(false) // DEMO_MODE on the backend: saved SAU data only (Phase 5)
   const [connect, setConnect] = useState<ConnectState>({ status: 'idle', message: '' })
   // Semester Planner: starts empty for every student, saved on this device per student on every
   // change (src/planner.ts). Mock-only (src/mock.ts): the approval status.
@@ -120,6 +121,8 @@ function App() {
 
   const loadStudentData = async (student: ApiStudent) => {
     setMe(student)
+    // Demo mode shows a small header badge; a failed health check just means no badge.
+    api.health().then(health => setDemoMode(health.demo_mode)).catch(() => setDemoMode(false))
     setDraftState(store.get(`flowsaic-draft:${student.id}`, EMPTY_DRAFT))
     setPlannerTermsState(readPlanner(store.get(plannerKey(student.id), {})))
     try { localStorage.removeItem('flowsaic-planned-terms') } catch { /* the old shared planner key; plans are per student now */ }
@@ -299,7 +302,7 @@ function App() {
     const final = await flowLive.run('/ai/advisor/stream', { message: text.slice(0, 2000), history })
     if (final.status === 'complete' && final.result) {
       const reply = final.result
-      setFlowMessages(current => [...current, { role: 'ai', text: reply.reply, memory: reply.memory, proposals: reply.proposals, suggestions: reply.suggestions ?? [] }])
+      setFlowMessages(current => [...current, { role: 'ai', text: reply.reply, memory: reply.memory, proposals: reply.proposals, suggestions: reply.suggestions ?? [], cached: reply.cached }])
     } else if (final.status === 'stopped') {
       // Stop keeps what had arrived: the words and any schedule card that was already checked.
       const kept = final.text.trim()
@@ -325,7 +328,12 @@ function App() {
   // --- Connect mySAU (users 4 and 5) -----------------------------------------------------------
   const startConnect = async () => {
     try {
-      const { runs } = await api.connectMysau()
+      const { runs, demo_mode } = await api.connectMysau()
+      if (demo_mode) {
+        // Demo mode: no browser and no sign-in; the data saved on this laptop is used as is.
+        setConnect({ status: 'done', message: 'Demo mode: Flowsaic is using the course schedule already saved on this laptop, so no mySAU sign-in is needed. A degree audit needs a live sign-in; demo students 1–3 show degree progress instead.' })
+        return
+      }
       setConnect({ status: 'running', message: 'A browser window opened on this laptop. Sign in to mySAU there (Microsoft and Duo); Flowsaic waits up to 5 minutes.' })
       const deadline = Date.now() + 7 * 60_000
       const poll = async () => {
@@ -334,7 +342,7 @@ function App() {
           if (states.some(run => run.status === 'running') && Date.now() < deadline) { connectTimer.current = window.setTimeout(poll, 3000); return }
           const ok = states.filter(run => run.status === 'ok').map(run => run.kind === 'audit' ? 'your degree audit' : 'this term’s course schedule')
           const failed = states.filter(run => run.status !== 'ok')
-          setConnect({ status: failed.length ? 'failed' : 'done', message: [ok.length ? `Loaded ${ok.join(' and ')}.` : '', failed.length ? `Didn’t finish: ${failed.map(run => run.kind === 'audit' ? 'degree audit' : 'course schedule').join(', ')}${failed[0].error ? ` (${failed[0].error})` : ''}.` : ''].filter(Boolean).join(' ') })
+          setConnect({ status: failed.length ? 'failed' : 'done', message: [ok.length ? `Loaded ${ok.join(' and ')}.` : '', failed.length ? `Didn’t finish: ${failed.map(run => run.kind === 'audit' ? 'degree audit' : 'course schedule').join(', ')}. ${connectErrorText(failed[0].error)}` : ''].filter(Boolean).join(' ') })
           if (ok.length) { const student = await api.me(); await loadStudentData(student) }
         } catch (error) { setConnect({ status: 'failed', message: friendlyError(error) }) }
       }
@@ -392,7 +400,7 @@ function App() {
       <button ref={sidebarProfileRef} className={`profile ${accountMenu === 'sidebar' ? 'menu-open' : ''}`} onClick={() => setAccountMenu(current => current === 'sidebar' ? null : 'sidebar')} aria-expanded={accountMenu === 'sidebar'}>{profile.photo ? <img className="avatar profile-avatar-image" src={profile.photo} alt={profile.name} /> : <div className="avatar">{initials}</div>}<span><strong>{profile.name}</strong><small>{profile.major}</small></span><Icon name="arrow" size={15} /></button>
     </aside>
     <main>
-      <header><div className="header-left"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)}><Icon name="menu" /></button><button className="top-brand" onClick={() => go('Dashboard')}><span style={{ fontSize: 25 }}>flowsaic</span></button><i className="header-divider" /><span className="breadcrumb">Workspace /</span> <strong>{title}</strong></div><HeaderSearch onOpen={openSearchResult} onError={showError} /><div className="header-actions"><button className="notify" title="Notifications (preview)"><Icon name="bell" /><i /></button></div></header>
+      <header><div className="header-left"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)}><Icon name="menu" /></button><button className="top-brand" onClick={() => go('Dashboard')}><span style={{ fontSize: 25 }}>flowsaic</span></button><i className="header-divider" /><span className="breadcrumb">Workspace /</span> <strong>{title}</strong></div><HeaderSearch onOpen={openSearchResult} onError={showError} /><div className="header-actions">{demoMode && <span className="demo-badge" title="Demo mode: saved SAU data only. No mySAU sign-in, and Flow has saved answers if the internet drops.">Demo mode</span>}<button className="notify" title="Notifications (preview)"><Icon name="bell" /><i /></button></div></header>
       <div className="canvas">
         {page === 'Dashboard' && <Dashboard go={go} calendarEvents={calendarAll} onAddEvent={addEvent} scheduleStatus={scheduleStatus} savedScheduleCount={termSchedules.length} askFlow={askFlow} viewSchedule={() => { if (!draft.sections.length && termSchedules[0]) loadSavedSchedule(termSchedules[0].id); go('Create Schedule') }} studentName={greetingName} progress={progress} completed={completed} termName={termName} plannerCredits={planner.credits} />}
         {page === 'Degree Progress' && <><section className="page-title"><div><span className="eyebrow">ACADEMIC OVERVIEW</span><h1 className="degree-page-title">Your degree progress</h1><p className="degree-page-subtitle">Track every requirement on your path to graduation.</p></div></section><DegreePage progress={progress} termName={termName} draftCodes={draftCodes} plannedCodes={plannedCodes} plannedCredits={plannedCredits} plannerTerms={shownPlan}openCatalog={code => openCourseInCatalog(code)} addToPlan={addCodeToDraft} askFlow={askFlow} /></>}

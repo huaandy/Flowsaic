@@ -25,6 +25,18 @@ const MESSAGES: Record<string, string> = {
   pdf_unavailable: 'The schedule PDF can’t be made on this laptop yet. Double-click setup.cmd (it installs the browser Flowsaic uses), then restart start.cmd.',
 }
 
+/** A Connect mySAU run's error (our own short code, e.g. "audit_export:academics_link failed
+ * (Error: link_not_found)") as a sentence for the student. Never shown raw (Phase 5). */
+export function connectErrorText(raw: string | null | undefined) {
+  const text = (raw ?? '').toLowerCase()
+  if (text.includes('login_timeout')) return 'The mySAU sign-in timed out after 5 minutes. Click Connect mySAU to try again.'
+  if (text.includes('page_closed')) return 'The mySAU window was closed before Flowsaic finished. Try again and leave the window open until it closes itself.'
+  if (text.includes('interrupted')) return 'Flowsaic restarted while you were signing in. Click Connect mySAU to try again.'
+  if (text.includes('network')) return 'The connection to mySAU dropped. Check the Wi-Fi and try again.'
+  if (/link_not_found|link_hidden|text_not_clickable|more_than_one_match|not_visible|page_navigated|not_received|not_understood|columns/.test(text)) return 'mySAU’s pages looked different than Flowsaic expected, so this part couldn’t be read. Everything that did load was saved; try again later.'
+  return 'Something went wrong talking to mySAU. Try again in a minute.'
+}
+
 export function friendlyError(error: unknown, fallback = 'Something went wrong. Try again.') {
   if (error instanceof ApiError) return MESSAGES[error.code] ?? fallback
   return fallback

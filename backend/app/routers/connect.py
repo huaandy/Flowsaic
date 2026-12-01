@@ -12,6 +12,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.config import get_settings
 from app.mysau import run as mysau_run
 from app.mysau.audit_store import StudentNotFound
 from app.routers.data import RunStarted
@@ -26,10 +27,13 @@ class ConnectRequest(BaseModel):
 
 class ConnectStarted(BaseModel):
     runs: list[RunStarted]
+    demo_mode: bool = False
 
 
 @router.post("/mysau", status_code=202, response_model=ConnectStarted)
 def connect_mysau(body: ConnectRequest):
+    if get_settings().demo_mode:  # no mySAU browser in demo mode (see /me/connect-mysau)
+        return {"runs": [], "demo_mode": True}
     try:
         run_ids = mysau_run.start_connect(body.student_id, list(dict.fromkeys(body.fetch)))
     except StudentNotFound:

@@ -256,7 +256,7 @@ def test_gemini_down_gives_a_calm_reply_in_flows_voice(monkeypatch):
     def down(*args, **kwargs):
         raise advisor.AdvisorUnavailable("ai_unavailable")
 
-    monkeypatch.setattr(advisor, "get_settings", lambda: type("S", (), {"gemini_model": "m"})())
+    monkeypatch.setattr(advisor, "get_settings", lambda: type("S", (), {"gemini_model": "m", "demo_mode": False})())
     monkeypatch.setattr(advisor, "get_client", lambda: object())
     monkeypatch.setattr(advisor, "load_advisor_data", lambda sid, client: make_data())
     monkeypatch.setattr(advisor, "run_flow", down)
@@ -269,8 +269,9 @@ def test_no_api_key_is_the_same_calm_reply(monkeypatch):
     def no_key():
         raise RuntimeError("GEMINI_API_KEY is not set")
 
-    monkeypatch.setattr(advisor, "get_settings", lambda: type("S", (), {"gemini_model": "m"})())
+    monkeypatch.setattr(advisor, "get_settings", lambda: type("S", (), {"gemini_model": "m", "demo_mode": False})())
     monkeypatch.setattr(advisor, "get_client", no_key)
+    monkeypatch.setattr(advisor, "load_advisor_data", lambda sid, client: make_data())
     assert advisor.advise(uuid.uuid4(), "hi", [])["degraded"] is True
 
 
@@ -298,3 +299,17 @@ def test_log_event_drops_long_or_complex_fields(tmp_path, monkeypatch):
     guardrails.log_event("guardrail", rule="x", message="a long student message " * 5, payload={"a": 1}, n=3)
     [event] = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert event["rule"] == "x" and event["n"] == 3 and "message" not in event and "payload" not in event
+
+
+def test_a_forced_final_call_asks_for_text_and_an_empty_one_is_retried_past_the_deadline():
+    """Seen live Nov 30: past the deadline the tool-less final call came back as a tool call with no
+    text, and the student got "Sorry, I couldn't come up with an answer"."""
+    ticks = iter([0.0, 0.0])  # the start and step 1; every later reading is past the 60 s deadline
+    result, requests = run("What should I take?", [
+        call_response(("get_my_progress", {})),        # step 1: a tool
+        call_response(("get_sections", {"codes": ["CSCI 4203"]})),  # forced final call: a tool call, no text
+        text_response("Take CSCI 4203 Database Design this spring."),  # the retry answers
+    ], now=lambda: next(ticks, 61.0))
+    assert result["reply"] == "Take CSCI 4203 Database Design this spring."
+    assert advisor.ANSWER_NOW in all_text(requests[1])  # the forced call said "answer now"
+    assert requests[1]["config"].tools is None and len(requests) == 3
