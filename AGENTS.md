@@ -29,6 +29,9 @@ No database or migration change. A contract addition: `GET /me/connect-mysau/eve
   - It calls the real Gemini, so it costs a few calls.
 - **Flow eval final result:** v2 **72/75 (96%), 0 failures** in hallucination, adversarial and privacy; persona test 5/5. See FLOW_EVAL_REPORT.md.
 - **The Gemini failure reasons** (out of credits, bad key, rate limit…) in logs and console are on this branch too. They were pushed after PR #13 merged, so `main` didn't have them.
+- **Two test gaps closed** (see AUDIT.md, "Dec 1: two test gaps closed"):
+  - **Every route** now has a success case and, if it takes an id, its 404, in `test_db_integration.py::test_every_route_has_a_success_case_and_its_404s`. **A new route fails that test until you add it there** (the `/dev` pages excepted).
+  - **Catalog course pages** are tested on three real saved pages (`backend/tests/fixtures/catalog_pages/`), checked against `data/course_info.csv`.
 
 ## What changed on Nov 30, Phase 6 (Victor, branch `backend/final-pre-demo`): Flow eval
 

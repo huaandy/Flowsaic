@@ -228,6 +228,7 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
 
 - **Parser tests on saved snapshots** (`tests/test_parser_snapshots.py`):
   - The saved Computer Science and Psychology degree-map pages still parse; a page without its catalog link is skipped, not guessed.
+  - Three real catalog course pages (`tests/fixtures/catalog_pages/`, saved Dec 1) parse to exactly the rows in `data/course_info.csv`: a simple prereq (CSCI 3103), lecture/lab pairs with a corequisite and a permission clause (BIOL 2061), and no prereq (ART 1013).
   - The committed course schedule file parses with no rejected rows and one row per section.
   - Duplicate section rows keep one meeting; malformed rows (no code, unreadable time or days) are rejected, never guessed.
   - Missing or non-course prerequisites block nothing; lecture/lab pairs stay a set.
@@ -286,4 +287,12 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   - Cleanup: it deletes what it saved.
 
   Live mode: `npm run test:e2e`; first status line 0.3 s, full reply 34.5 s. Demo mode: `npm run test:e2e:demo`, on its own DEMO_MODE backend and ports; 0.4 s / 47.5 s. Both modes call the real Gemini.
-- **Not done: the scrape time for the Phase 4 headless flow.** It needs a live SAU sign-in. The connect timings above are for today's default flow.
+- **The Phase 4 headless flow, live (Dec 1):** 84 s and 89 s from Connect to both exports loaded, sign-in included (see Phase 4). The connect timings in the table are for the default headed flow.
+
+### Dec 1: two test gaps closed
+
+A check of the original prompt found two Phase 1 test items that were only partly done.
+
+- **Happy path and 404 for every endpoint:** `test_db_integration.py::test_every_route_has_a_success_case_and_its_404s` calls each of the 36 non-dev routes once on real SQL, plus the 404 of every route that takes an id (course, schedule and its PDF, event, refresh run, connect task, `/connect/mysau`'s student). Gemini, the mySAU browser and the scrapers are faked; every handler and query is real. It fails when a new route has no success case there. The `/dev` pages stay in `test_dev.py` / `test_dev_access.py`.
+- **Catalog course pages on saved snapshots:** the parser was tested only on a hand-written page. Three real pages were saved (one request each, at robots.txt's 120 s delay) and are now pinned against `course_info.csv` (see Phase 4).
+- **Still open:** losing the network during a connect is tested with a fake browser only; the live-mode E2E test cancels the Connect modal instead of signing in (Duo can't be automated; the real connect was verified by hand three times); `db/scripts/propose_prereqs.py` has no Gemini timeout (outside `backend/`); `pnpm-lock.yaml` is behind `package-lock.json`.
