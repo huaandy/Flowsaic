@@ -240,7 +240,12 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   - **Two fixes from that run:**
     - The window was 520 px wide, where mySAU's phone layout hides the Login button, so it had to be clicked by hand. It's now 1280 px, the width where the one-window flow clicks it.
     - The first step kept its "Waiting…" wording after sign-in; it now says "Signed in".
-  - The wider window still needs one more live check. Until then the default stays the Nov 24 flow.
+  - **Second live run, Dec 1 (wider window):**
+    - Login was clicked automatically, the window closed by itself, and the label read "Signed in".
+    - The degree audit loaded (68 rows). The course schedule didn't: its CSV was clicked but never arrived within 90 s (`csv_not_received`), although the same export had worked in the first run.
+    - The modal kept the audit and said what was missing, with Try again.
+    - Fix: an export whose file never arrives is now tried once more in the same session, shown as "Retry 1: mySAU didn't send the course schedule; asking again…". Other failures aren't retried.
+  - The default stays the Nov 24 flow until a run with the retry has loaded both exports.
 - **Live progress** on the Phase 3 layer (`run.py` `LiveSteps`):
   - `POST /me/connect-mysau` returns `task_id`; `GET /me/connect-mysau/events/{task_id}` streams it, owner only (another student gets 404).
   - Steps: "Waiting for you to sign in to mySAU…" → "Signed in" → "Fetching this term's course schedule…" → "Recalculating and reading your degree audit…" → "Saving to Flowsaic…".

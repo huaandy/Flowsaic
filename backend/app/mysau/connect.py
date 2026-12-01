@@ -32,6 +32,7 @@ STEP_TIMEOUT_MS = 60_000
 NAV_WAIT_MS = 30_000  # wait this long for a menu link before looking for it another way
 RECALCULATE_TIMEOUT_MS = 120_000
 CAPTURE_TIMEOUT_SECONDS = 90
+EXPORT_ATTEMPTS = 2  # an export whose file never arrives is tried once more (see run_exports)
 RECEIVED_PAGE = (
     "<!doctype html><title>Flowsaic</title><body style='font-family:sans-serif;padding:2em'>"
     # Shown where the export would have downloaded, sometimes the main window. It used to say "You
@@ -396,17 +397,27 @@ def run_exports(context, page, fetch: set[str], status: Callable[[str], None], r
         if kind not in fetch:
             continue
         status(line)
-        where = {"sub": "start"}
+        for attempt in range(1, EXPORT_ATTEMPTS + 1):
+            where = {"sub": "start"}
 
-        def mark(sub: str, where=where) -> None:
-            where["sub"] = sub
+            def mark(sub: str, where=where) -> None:
+                where["sub"] = sub
 
-        try:
-            setattr(result, attr, export(context, page, mark))
-        except ConnectError as error:  # one of ours, e.g. pdf_not_received
-            result.errors[kind] = f"{step}:{where['sub']} failed ({error.step})"
-        except Exception as error:
-            result.errors[kind] = str(ConnectError(f"{step}:{where['sub']}", error))
+            try:
+                setattr(result, attr, export(context, page, mark))
+                result.errors.pop(kind, None)
+                break
+            except ConnectError as error:  # one of ours, e.g. csv_not_received
+                result.errors[kind] = f"{step}:{where['sub']} failed ({error.step})"
+                # The click happened but mySAU never sent the file (seen live Dec 1 on the course
+                # schedule; the same export worked minutes earlier). The student is still signed
+                # in, so try that export once more before giving up. Anything else isn't retried.
+                if not error.step.endswith("_not_received") or attempt == EXPORT_ATTEMPTS:
+                    break
+                status(f"{kind} retrying")
+            except Exception as error:
+                result.errors[kind] = str(ConnectError(f"{step}:{where['sub']}", error))
+                break
         status(f"{kind} {'failed' if kind in result.errors else 'received'}")
 
 

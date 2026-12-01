@@ -66,6 +66,11 @@ class LiveSteps:
         elif line in STEP_STARTS:
             step_id, label = STEP_STARTS[line]
             self.task.step_started(step_id, label)
+        elif line.endswith(" retrying"):
+            kind = line.rsplit(" ", 1)[0]
+            what = {"sections": "the course schedule", "audit": "the degree audit"}.get(kind, kind)
+            self.retries = getattr(self, "retries", 0) + 1
+            self.task.retry(self.retries, f"Retry {self.retries}: mySAU didn't send {what}; asking again…")
         elif line.endswith((" received", " failed")):
             kind, outcome = line.rsplit(" ", 1)
             self.task.step_done(kind, ok=outcome == "received")

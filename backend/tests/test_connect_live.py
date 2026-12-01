@@ -174,3 +174,50 @@ def test_closing_the_modal_does_not_stop_the_connect():
     task = live.LiveTask("mysau")
     assert "cancel_on_close=False" in open(__import__("app.routers.me", fromlist=["x"]).__file__, encoding="utf-8").read()
     assert not task.cancelled
+
+
+# --- an export whose file never arrives is tried once more (live test, Dec 1) --------------------------
+
+def test_an_export_whose_file_never_arrives_is_retried_once_and_can_succeed():
+    calls, lines = [], []
+
+    def flaky_sections(context, page, mark):
+        calls.append(1)
+        mark("csv_capture")
+        if len(calls) == 1:
+            raise ConnectError("csv_not_received")
+        return b"csv"
+
+    exports = {"sections": ("sections_export", "exporting the course schedule", flaky_sections, "sections_csv")}
+    result = Captured()
+    connect.run_exports(None, None, {"sections"}, lines.append, result, exports=exports)
+    assert result.sections_csv == b"csv" and result.errors == {} and len(calls) == 2
+    assert lines == ["exporting the course schedule", "sections retrying", "sections received"]
+
+
+def test_a_second_missing_file_gives_up_and_other_failures_are_not_retried():
+    calls = []
+
+    def never(context, page, mark):
+        calls.append(1)
+        raise ConnectError("csv_not_received")
+
+    def layout(context, page, mark):
+        calls.append(2)
+        raise ConnectError("link_not_found")
+
+    result = Captured()
+    connect.run_exports(None, None, {"sections", "audit"}, lambda _: None, result,
+                        exports={"sections": ("sections_export", "", never, "sections_csv"),
+                                 "audit": ("audit_export", "", layout, "audit_pdf")})
+    assert calls == [1, 1, 2]  # two tries for the missing file, one for a page that changed
+    assert set(result.errors) == {"sections", "audit"}
+
+
+def test_the_retry_shows_as_an_honest_line_in_the_modal():
+    task = live.LiveTask("mysau")
+    steps = run.LiveSteps(task)
+    steps.status("exporting the course schedule")
+    steps.status("sections retrying")
+    retry = [e for e in task.snapshot() if e["type"] == "retry"]
+    assert [(e["n"], e["label"]) for e in retry] == [(1, "Retry 1: mySAU didn't send the course schedule; asking again…")]
