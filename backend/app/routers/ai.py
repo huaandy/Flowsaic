@@ -13,12 +13,12 @@ calls POST /schedules).
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app import advisor, guardrails, solver
+from app import advisor, guardrails, live, solver
 from app import suggest as suggest_engine
 from app.auth import ApiError, current_student_id
 from app.checker import SectionInfo
@@ -152,6 +152,38 @@ def flow(body: AdvisorRequest, student_id: uuid.UUID = Depends(current_student_i
         raise ApiError(429, "rate_limited")
     result = _run(student_id, body.message, [t.model_dump() for t in body.history])
     return {**result, "proposals": [_proposal(p) for p in result["proposals"]]}
+
+
+@router.post("/advisor/stream", response_class=StreamingResponse, responses={
+    200: {"content": {"text/event-stream": {}},
+          "description": "Server-Sent Events: step_started, step_done, retry, token, then complete "
+                         "(result = the same body as POST /ai/advisor) or error {code}. See app/live.py."},
+    429: {"description": '{ "error": "rate_limited" }'}})
+def flow_stream(body: AdvisorRequest, request: Request, student_id: uuid.UUID = Depends(current_student_id)):
+    """POST /ai/advisor, streamed (Phase 3): the page shows each real step as it starts, retries,
+    and Flow's reply as it's written. Closing the stream (Stop) cancels the turn. Same rate limit,
+    guardrails and final result as the plain endpoint, which stays for older callers."""
+    if not guardrails.flow_rate_limiter.allow(student_id):
+        guardrails.log_event("guardrail", rule="rate_limited")
+        raise ApiError(429, "rate_limited")
+    history = [t.model_dump() for t in body.history]
+
+    def work(task: live.LiveTask) -> None:
+        try:
+            result = advisor.advise(student_id, body.message, history, live=task, present=_proposal)
+        except advisor.AdvisorUnavailable as error:
+            task.error(error.code)
+            return
+        except LookupError:
+            task.error("not_authenticated")
+            return
+        if result.get("stopped") or task.cancelled:
+            return  # the student pressed Stop; nobody is listening
+        reply = {**result, "proposals": [_proposal(p) for p in result["proposals"]]}
+        task.complete(AdvisorReply.model_validate(reply).model_dump(mode="json"))
+
+    task = live.start(live.LiveTask("flow", owner=student_id), work)
+    return live.sse_response(request, task)
 
 
 def with_saved(body: Preferences, saved: dict) -> tuple[Preferences, str | None]:

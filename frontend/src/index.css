@@ -1206,3 +1206,43 @@ html[data-theme="dark"] .planner-draft-tag{background:#21324f;color:#9cc2ff}
 .planner-move-row{grid-column:2 / 4}
 .planner-move-row select{width:100%;min-width:0}
 .planner-draft-tag{white-space:nowrap}
+
+/* Live progress and Flow streaming (Phase 3). Status lines come from real backend steps; the
+   pulse and skeleton only show that a real step is running. Calm by design: soft colors, slow
+   pulse, and no motion at all under reduced motion (the OS setting or Settings > Reduce motion). */
+.live-progress ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.live-step{display:flex;align-items:center;gap:9px;font-size:13px;line-height:1.4;color:var(--muted)}
+.live-step.active{color:var(--text);font-weight:600}
+.live-step.retry{color:#a05a1c}
+.live-step-icon{width:18px;height:18px;border-radius:50%;display:inline-grid;place-items:center;flex:none;font-size:12px;font-weight:700}
+.live-step-icon.done{background:#e8f8f1;color:#248661}
+.live-step-icon.failed{background:#fff0e3;color:#a05a1c}
+.live-step-icon.retry{background:#fff0e3;color:#a05a1c}
+.live-slow-note{margin:9px 0 0;font-size:12px;color:var(--muted);font-style:italic}
+.flow-pulse{display:inline-flex;align-items:center;gap:4px;width:18px;justify-content:center;flex:none;vertical-align:middle}
+.flow-pulse i{width:5px;height:5px;border-radius:50%;background:#3b82f6;opacity:.35;animation:flow-pulse 1.4s ease-in-out infinite}
+.flow-pulse i:nth-child(2){background:#6f86f3;animation-delay:.2s}
+.flow-pulse i:nth-child(3){background:#a78bfa;animation-delay:.4s}
+@keyframes flow-pulse{0%,80%,100%{opacity:.35;transform:scale(.85)}40%{opacity:1;transform:scale(1.1)}}
+.flow-live-message .flow-streamed-text{white-space:pre-line}
+.flow-live-message .flow-streamed-text+.flow-pulse{margin-left:6px}
+.flow-card-skeleton .flow-preview-head>div{gap:7px}
+.skeleton-bar{display:block;height:11px;width:180px;border-radius:6px;background:linear-gradient(90deg,#e7eef9 0%,#f4f8fe 50%,#e7eef9 100%);background-size:200% 100%;animation:flow-shimmer 1.6s linear infinite}
+.skeleton-bar.short{width:110px;height:9px}
+.flow-card-skeleton .flow-preview-courses span{min-height:34px;display:flex;align-items:center}
+.flow-card-skeleton .flow-preview-courses .skeleton-bar{width:70%}
+@keyframes flow-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.flow-card-pending{color:var(--muted)!important;margin-top:12px!important}
+.flow-stopped-note{display:block;margin-top:8px;font-size:12px;color:var(--muted);font-style:italic}
+.advisor-chat .composer .flow-stop-button{background:#fff;color:#c0392b;border:1px solid #e3b4ae;display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.advisor-chat .composer .flow-stop-button:hover{background:#fdf1ef}
+.stop-square{width:9px;height:9px;border-radius:2px;background:currentColor}
+.composer button:focus-visible,.flow-follow-ups button:focus-visible,.flow-preview-actions button:focus-visible{outline:2px solid #1877f2;outline-offset:2px}
+html[data-theme="dark"] .skeleton-bar{background:linear-gradient(90deg,#2b3a52 0%,#344866 50%,#2b3a52 100%);background-size:200% 100%}
+html[data-theme="dark"] .live-step-icon.done{background:#1d3b30;color:#7fd8b0}
+html[data-theme="dark"] :is(.live-step.retry,.live-step-icon.failed,.live-step-icon.retry){color:#f3b27a}
+html[data-theme="dark"] :is(.live-step-icon.failed,.live-step-icon.retry){background:#3d2a1b}
+html[data-theme="dark"] .advisor-chat .composer .flow-stop-button{background:var(--surface);color:#ff9a8e;border-color:#7a3b3f}
+@media (prefers-reduced-motion: reduce){.flow-pulse i,.skeleton-bar{animation:none}.flow-pulse i{opacity:.8;transform:none}}
+html.reduce-motion .flow-pulse i,html.reduce-motion .skeleton-bar{animation:none}
+html.reduce-motion .flow-pulse i{opacity:.8;transform:none}

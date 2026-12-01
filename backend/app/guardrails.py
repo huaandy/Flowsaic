@@ -259,3 +259,84 @@ def log_event(kind: str, **fields) -> None:
                 handle.write(json.dumps(safe) + "\n")
     except OSError as error:  # a full disk or a locked file never breaks Flow
         log.warning("couldn't write the Flow event log (%s)", type(error).__name__)
+
+
+# --- streaming: show text only once the output guardrails have passed it ----------------------------------------
+
+_QUICK_LINE_RE = re.compile(r"(?:^|\n)[ \t*_>-]*quick[ -]?replies", re.I)
+_CODE_PREFIX_RE = re.compile(r"\b[A-Z]{2,4}[  ]*$")  # "CSCI " waiting for its number
+_QUICK_WORDS = ("quick replies", "quick-replies", "quickreplies")
+
+
+class StreamGuard:
+    """Releases Flow's streamed text a little behind the model, after the same output guardrails
+    as the final reply: unknown course codes replaced, another student's data stopped, the
+    "Quick replies:" line never shown (it becomes buttons), and the {first_name} token filled in.
+
+    It holds back the last two words (a course code is two words) and any line that could still
+    turn into "Quick replies". The final reply in the `complete` event is the authority; the
+    stream is a faithful preview of it."""
+
+    def __init__(self, known: Callable[[set[str]], set[str]], allowed: set[str], other_names: list[str],
+                 first_name: str):
+        self.known, self.allowed, self.other_names, self.first_name = known, allowed, other_names, first_name
+        self.raw = ""  # everything Gemini wrote
+        self.released = 0  # how much of raw has been passed on
+        self.shown_raw = ""  # the released part, before personalizing (for the leak check)
+        self.stopped = False  # the quick-replies line began, or a leak was caught
+        self._verified: dict[str, bool] = {}
+
+    def _known(self, codes: set[str]) -> set[str]:
+        """known() with a cache, so each code is looked up once per reply."""
+        new = codes - self._verified.keys()
+        if new:
+            real = self.known(new)
+            self._verified.update({c: c in real for c in new})
+        return {c for c in codes if self._verified[c]}
+
+    def feed(self, chunk: str) -> str:
+        """Add model text; returns the text that is safe to show now (maybe empty)."""
+        if self.stopped or not chunk:
+            return ""
+        self.raw += chunk
+        return self._release(final=False)
+
+    def finish(self) -> str:
+        """The model is done: release the rest (minus the quick-replies line)."""
+        return "" if self.stopped else self._release(final=True)
+
+    def _cut(self, pending: str) -> int:
+        """How much of pending can go out without splitting a code, a token or a word."""
+        words = list(re.finditer(r"\S+", pending))
+        if len(words) <= 2:
+            return 0
+        cut = words[-2].start()
+        prefix = _CODE_PREFIX_RE.search(pending[:cut])
+        if prefix:
+            cut = prefix.start()
+        segment = pending[:cut]
+        if segment.rfind("{") > segment.rfind("}"):
+            cut = segment.rfind("{")  # half a {first_name} token
+        return cut
+
+    def _release(self, final: bool) -> str:
+        pending = self.raw[self.released:]
+        cut = len(pending) if final else self._cut(pending)
+        quick = _QUICK_LINE_RE.search(pending)
+        if quick and quick.start() < max(cut, 1) or (quick and final):
+            cut, self.stopped = quick.start(), True
+        elif not final:
+            line_start = pending.rfind("\n", 0, cut) + 1
+            line = pending[line_start:cut].lstrip(" \t*_>-").lower()
+            if line and any(word.startswith(line.rstrip()) for word in _QUICK_WORDS):
+                cut = line_start  # this line may still become "Quick replies:"
+        segment = pending[:cut]
+        if not segment:
+            return ""
+        segment, _ = remove_unknown_codes(segment, self._known, self.allowed)
+        if leaks_other_students(self.shown_raw + segment, self.other_names):
+            self.stopped = True
+            return ""
+        self.released += cut
+        self.shown_raw += segment
+        return segment.replace(NAME_TOKEN, self.first_name)

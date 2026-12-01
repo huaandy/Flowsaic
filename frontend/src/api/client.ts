@@ -67,7 +67,12 @@ export async function request<T>(method: string, path: string, options: { body?:
   return data as T
 }
 
-function errorFrom(status: number, body: Record<string, unknown>) {
+/** Tell the app the session ended (used by the event stream in api/stream.ts too). */
+export function notifyUnauthorized() {
+  unauthorizedHandler?.()
+}
+
+export function errorFrom(status: number, body: Record<string, unknown>) {
   // No { error } body on a 502-504 = the Vite proxy couldn't reach the backend at all.
   const code = typeof body.error === 'string' ? body.error
     : [502, 503, 504].includes(status) ? 'network_error' : status >= 500 ? 'server_error' : 'request_failed'

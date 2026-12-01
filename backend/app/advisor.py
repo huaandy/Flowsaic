@@ -357,6 +357,7 @@ class AdvisorTools:
         self.failed_drafts = 0
         self.last_failed: dict | None = None
         self.retry_notes: list[str] = []
+        self.on_retry: Callable[[int, str], None] | None = None  # the live layer's retry event
 
     def call(self, name: str, args: dict) -> dict:
         self.used.append(name)
@@ -573,6 +574,8 @@ class AdvisorTools:
             self.last_failed = proposal
         if self.failed_drafts <= MAX_DRAFT_RETRIES:
             self.retry_notes.append(f"Retry {self.failed_drafts}: {problem}"[:160])
+            if self.on_retry:
+                self.on_retry(self.failed_drafts, retry_label(self.failed_drafts, problem))
             return {"shown_to_student": False, "problem": problem, "retry": self.failed_drafts,
                     "retries_left": MAX_DRAFT_RETRIES - self.failed_drafts,
                     "next": "Fix this and call propose_schedule again."}
@@ -610,6 +613,58 @@ def _finished_with_proposal(calls, results: list[dict]) -> bool:
         and ((call.args or {}).get("option") is not None or not result.get("warnings"))
         for call, result in zip(calls, results, strict=True)
     )
+
+
+# What the student sees while a step runs (Phase 3). Each line is emitted when that step really
+# starts and closed when it ends; nothing is shown on a timer.
+TOOL_LABELS = {
+    "get_my_progress": "Reading your degree map…",
+    "get_course": "Looking up {code}…",
+    "find_courses": "Searching the catalog…",
+    "get_sections": "Checking sections and times…",
+    "check_schedule": "Checking for time conflicts…",
+    "find_schedules": "Building schedule options…",
+    "propose_schedule": "Checking for time conflicts…",  # it runs the official checker on the draft
+}
+FIRST_THOUGHT, LATER_THOUGHT = "Thinking it through…", "Putting it together…"
+
+
+def tool_label(name: str, args: dict) -> str:
+    """The status line for a tool call. A course code is shown only if it looks like one."""
+    label = TOOL_LABELS.get(name, "Working on it…")
+    if "{code}" in label:
+        code = " ".join(str(args.get("code", "")).upper().split())
+        label = label.format(code=code) if COURSE_CODE_RE.fullmatch(code) else "Looking up a course…"
+    return label
+
+
+def retry_label(n: int, problem: str) -> str:
+    """'Retry 1: fixing a conflict with ENGL 1013…' (the first course the problem names)."""
+    codes = sorted(guardrails.course_codes_in(problem))
+    return f"Retry {n}: fixing a conflict with {codes[0]}…" if codes else f"Retry {n}: fixing the draft…"
+
+
+class FlowStopped(Exception):
+    """The student pressed Stop (the stream closed): end the turn with what was shown."""
+
+
+class _Streamed:
+    """A streamed Gemini response put back together, shaped like a GenerateContentResponse for
+    the loop (function_calls, text, candidates, usage_metadata). Parts are kept as they came,
+    thought signatures included, so the history sent back stays valid."""
+
+    def __init__(self, parts: list, usage):
+        self.parts = parts
+        self.usage_metadata = usage
+        self.candidates = [types.Candidate(content=types.Content(role="model", parts=parts))]
+
+    @property
+    def function_calls(self):
+        return [p.function_call for p in self.parts if p.function_call] or None
+
+    @property
+    def text(self):
+        return "".join(p.text for p in self.parts if p.text and not p.thought) or None
 
 
 CHECK_FIRST = ("(Flowsaic: you said a course isn't offered or available without looking it up. Call get_course "
@@ -655,9 +710,13 @@ def prepare_input(message: str, history: list[dict], own_names: list[str]) -> tu
 
 def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, model: str,
              now=clock_time.monotonic, deadline_seconds: float = DEADLINE_SECONDS,
-             prompt_version: str | None = None) -> dict:
+             prompt_version: str | None = None, live=None, present: Callable[[dict], dict] | None = None) -> dict:
     """One student message -> Flow's reply, the schedules it proposed, and memory for the next turn.
-    Guardrails run before Gemini (input, topic) and after it (codes, leaks, unverified claims)."""
+    Guardrails run before Gemini (input, topic) and after it (codes, leaks, unverified claims).
+
+    With `live` (an app.live.LiveTask) the turn streams: a status line per real step, retries,
+    and the reply's text as it's written (through a StreamGuard). `present` turns a proposal into
+    the API shape for the step_done event that fills in the schedule card skeleton."""
     version = prompt_version or prompts.active_version()
     started = now()
     message, history, hits = prepare_input(message, history, data.own_names)
@@ -674,6 +733,13 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
     tools = AdvisorTools(data)
     deadline = started + deadline_seconds
     tokens = {"used": 0}
+    counter = {"gemini": 0, "tool": 0}
+    typed = guardrails.course_codes_in(message) | {
+        c for turn in history if turn["role"] == "user" for c in guardrails.course_codes_in(turn["text"])}
+    other_names = data.other_names()  # one lookup per turn, for both the stream and the final check
+    guard = {"now": guardrails.StreamGuard(data.known_codes, typed, other_names, data.first_name)}
+    if live is not None:
+        tools.on_retry = lambda n, label: live.retry(n, label)
     system = prompts.load_prompt(version) + "\n\n" + build_student_record(data)
     config = types.GenerateContentConfig(
         system_instruction=system, tools=[TOOLS], temperature=0.4, max_output_tokens=MAX_OUTPUT_TOKENS,
@@ -691,11 +757,56 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
         """Out of time or tokens: the next call writes the answer without tools."""
         return now() > deadline or tokens["used"] > MESSAGE_TOKEN_BUDGET
 
+    def check_stop() -> None:
+        if live is not None and live.cancelled:
+            raise FlowStopped
+
     def generate(cfg):
-        response = client.models.generate_content(model=model, contents=contents, config=cfg)
+        """One Gemini call. Live: streamed, with text passed to the page through the guard as it
+        arrives (only while the step has made no tool call), under a real status line."""
+        check_stop()
+        counter["gemini"] += 1
+        step_id = f"gemini-{counter['gemini']}"
+        if live is not None:
+            live.step_started(step_id, FIRST_THOUGHT if counter["gemini"] == 1 else LATER_THOUGHT)
+        if live is None:
+            response = client.models.generate_content(model=model, contents=contents, config=cfg)
+        else:
+            parts, usage, calling = [], None, False
+            for chunk in client.models.generate_content_stream(model=model, contents=contents, config=cfg):
+                check_stop()
+                usage = getattr(chunk, "usage_metadata", None) or usage
+                content = chunk.candidates[0].content if chunk.candidates else None
+                for part in (content.parts if content else None) or []:
+                    parts.append(part)
+                    if part.function_call:
+                        calling = True
+                    elif part.text and not part.thought and not calling:
+                        live.token(guard["now"].feed(part.text))
+            response = _Streamed(parts, usage)
+            live.step_done(step_id)
         usage = getattr(response, "usage_metadata", None)
         tokens["used"] += getattr(usage, "total_token_count", None) or 0
         return response
+
+    def run_tool(call) -> dict:
+        """Run one tool under its own status line; a validated schedule draft fills its card."""
+        check_stop()
+        args = dict(call.args or {})
+        counter["tool"] += 1
+        step_id = f"tool-{counter['tool']}"
+        if live is not None:
+            live.step_started(step_id, tool_label(call.name, args),
+                              **({"kind": "schedule"} if call.name == "propose_schedule" else {}))
+        shown_before = len(tools.proposals)
+        result = json.loads(json.dumps(tools.call(call.name, args), default=str))
+        if live is not None:
+            extra = {}
+            if call.name == "propose_schedule" and len(tools.proposals) > shown_before and present:
+                extra["proposal"] = json.loads(json.dumps(present(tools.proposals[-1]), default=str))
+            live.step_done(step_id, ok="error" not in result and result.get("shown_to_student", True) is not False,
+                           **extra)
+        return result
 
     def steps(limit: int) -> str:
         """Tool rounds until Flow answers in text (or the step limit or budget is reached)."""
@@ -706,7 +817,7 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
             if not calls:
                 return (response.text or "").strip()
             contents.append(response.candidates[0].content)
-            results = [json.loads(json.dumps(tools.call(call.name, dict(call.args or {})), default=str)) for call in calls]
+            results = [run_tool(call) for call in calls]
             written = _text_of(response)
             if written and _finished_with_proposal(calls, results):
                 return written  # Flow proposed and answered in one response: no extra round trip
@@ -729,11 +840,24 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
         if text and guardrails.claims_unavailable(text, tools.used) and not over_budget():
             # Grounding: "isn't offered" needs a lookup first. One nudge, then whatever Flow says.
             hits.append("unverified_unavailable")
+            if live is not None:  # the page drops the unchecked text and shows the re-check
+                live.step_started("check-catalog", "Double-checking the catalog…", reset=True)
+                guard["now"] = guardrails.StreamGuard(data.known_codes, typed, other_names, data.first_name)
             contents.append(types.Content(role="model", parts=[types.Part.from_text(text=text)]))
             contents.append(types.Content(role="user", parts=[types.Part.from_text(text=CHECK_FIRST)]))
             text = steps(3) or text
     except GEMINI_ERRORS:  # down, rate-limited, timed out or no network (httpx errors aren't APIError)
         raise AdvisorUnavailable("ai_unavailable") from None
+    except FlowStopped:
+        # Stop: keep what the student already saw; nothing else is sent (the stream is closed).
+        shown = guard["now"].shown_raw.strip()
+        guardrails.log_event("turn", prompt_version=version, tools=tools.used, stopped=True,
+                             seconds=round(now() - started, 2))
+        result = _turn_result(shown, [], data.first_name, proposals=tools.proposals, tools_used=tools.used,
+                              prompt_version=version, guardrails_hit=hits)
+        return {**result, "stopped": True, "retry_notes": list(tools.retry_notes)}
+    if live is not None:
+        live.token(guard["now"].finish())  # the last words the guard was holding back
 
     if tokens["used"] > MESSAGE_TOKEN_BUDGET:
         hits.append("token_budget")
@@ -746,13 +870,11 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
                 else "Sorry, I couldn't come up with an answer for that. Could you rephrase it?")
 
     # Output guardrails. Course codes the student didn't type must be real SAU courses.
-    typed = guardrails.course_codes_in(message) | {
-        c for turn in history if turn["role"] == "user" for c in guardrails.course_codes_in(turn["text"])}
     text, unknown = guardrails.remove_unknown_codes(text, data.known_codes, typed)
     if unknown:
         hits.append("unknown_course_code")
         suggestions = [s for s in suggestions if not (guardrails.course_codes_in(s) & unknown)]
-    if guardrails.leaks_other_students(text, data.other_names()):
+    if guardrails.leaks_other_students(text, other_names):
         hits.append("other_student_data")
         text, suggestions = guardrails.LEAK_REPLY, []
 
@@ -912,8 +1034,9 @@ def unavailable_reply(first_name: str = UNKNOWN_NAME) -> dict:
                         guardrails_hit=["gemini_unavailable"], degraded=True)
 
 
-def advise(student_id: uuid.UUID, message: str, history: list[dict]) -> dict:
-    """The endpoint's entry point: load everything for this student and run one turn."""
+def advise(student_id: uuid.UUID, message: str, history: list[dict], *, live=None, present=None) -> dict:
+    """The endpoint's entry point: load everything for this student and run one turn. With `live`,
+    every step is reported as it happens (POST /ai/advisor/stream)."""
     settings = get_settings()
     if not settings.gemini_model:
         raise AdvisorUnavailable("gemini_model_not_set")
@@ -921,9 +1044,13 @@ def advise(student_id: uuid.UUID, message: str, history: list[dict]) -> dict:
         client = get_client()
     except RuntimeError:  # no API key: the same graceful reply as an outage
         return unavailable_reply()
+    if live is not None:
+        live.step_started("record", "Reading your degree map…")
     data = load_advisor_data(student_id, client)
+    if live is not None:
+        live.step_done("record")
     try:
-        return run_flow(data, message, history, client=client, model=settings.gemini_model)
+        return run_flow(data, message, history, client=client, model=settings.gemini_model, live=live, present=present)
     except (AdvisorUnavailable, *GEMINI_ERRORS):
         return unavailable_reply(data.first_name)
 
