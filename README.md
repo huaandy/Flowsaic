@@ -111,6 +111,10 @@ Everything else (architecture, rules for AI assistants, the API, data loading, d
 
 Editing the code? Run `start.cmd -Dev`: the backend restarts whenever you save a `.py` file, and the website runs in its own minimized window. Plain `start.cmd` never restarts by itself, so a running Connect mySAU is never cut off. Don't save `.py` files during a connect in `-Dev` mode.
 
+### Demo day
+
+Double-click **`start_demo.bat`** instead of `start.cmd`. It runs Flowsaic in demo mode: no mySAU sign-in and no requests to SAU, and Flow has saved answers for the scripted prompts if the internet drops. `start_demo.bat -Reset` first puts the demo data back. The full guide, with the demo path and what to do if something breaks, is in **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**.
+
 ### Tests
 
 Double-click **`test.cmd`** (or run `./test.sh` on Mac/Linux) to run every test: the backend (pytest), the front end (Vitest and the type check) and the end-to-end browser tests (Playwright, in Edge on Windows). Docker must be running. The browser tests start Flowsaic themselves if it isn't running. `test.cmd -NoE2E` skips the browser tests. Each part on its own:

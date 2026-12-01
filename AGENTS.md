@@ -4,6 +4,26 @@ Shared rules for every AI coding tool on this team and every teammate. Cursor re
 
 The source of truth for scope, data and API shapes is the team's **Flowsaic Semester 1 Contract** doc, **version 2 (Nov 17, 2026)**. It replaces version 1 (Nov 11) and the old "Data & API Contracts" doc. If this file and the contract disagree, the contract wins. Fix this file.
 
+## What changed on Nov 30, Phase 5 (Victor, branch `backend/final-pre-demo`): demo hardening
+
+How to run the demo: **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**. No database or migration change.
+
+- **`start_demo.bat`** (or `start_demo.sh`) starts everything with `DEMO_MODE=true` and `DEV_PAGES=false`; `start_demo.bat -Reset` resets the demo data first. In demo mode:
+  - No requests go to SAU.
+  - Connect mySAU opens no browser: `POST /me/connect-mysau` and `/connect/mysau` return `{ runs: [], demo_mode: true }` and use the data already saved on the laptop.
+  - When Gemini can't be reached, Flow answers 5 scripted prompts (the AI Advisor's 4 starter buttons and "Build me about 15 hours with no Friday classes") from `backend/demo/flow_cache.json`, with `cached: true`. Cards are re-checked live. **If you change a starter button's text or Flow's prompt, re-record:** `uv run python ..\scripts\record_flow_cache.py` from `backend/` (a test fails when the starters and the cache disagree).
+- **`scripts/reset_demo.py`** puts the demo back in one command:
+  - Runs migrations and loads missing public data from the repo files.
+  - Clears and re-seeds users 1–3 and empties user 5; `--clear-returning` empties user 4.
+  - Asks before changing anything (`--yes` skips the question). It never drops a table, and it never replaces a newer course schedule with the older saved file.
+- **`GET /health`** now returns `{ status: ok | degraded | down, demo_mode, checks: [{ name, ok, detail }] }` (was `{status: "ok"}`), and the backend prints the same checks as a startup report. It's still public and still 200 while the backend runs; it's 503 only when the database can't be reached.
+- **Andy:**
+  - The header shows a **Demo mode** badge when `/health` says so.
+  - Flow messages with `cached` show a "Saved answer" note.
+  - Connect mySAU failures are plain sentences (`connectErrorText` in `api/errors.ts`), never the run's raw step code.
+  - `main.tsx` wraps the app in `components/ErrorBoundary.tsx`, so a crash shows "Something went wrong on this page" and a Reload button.
+- **Bug fixed (Flow):** past its 60 s deadline Flow could end with "Sorry, I couldn't come up with an answer". The forced last call now asks for plain text, and the retry runs anyway.
+
 ## What changed on Nov 30, Phase 3 (Victor, branch `backend/final-pre-demo`): live progress and Flow streaming
 
 New endpoint `POST /ai/advisor/stream` (contract addition; the plain `POST /ai/advisor` is unchanged and stays). No database change.

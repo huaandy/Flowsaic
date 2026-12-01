@@ -177,3 +177,27 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   - **Motion:** the pulse and shimmer stop under `prefers-reduced-motion` and Settings > Reduce motion.
 - **Measured live** (`gemini-3.8-flash`, demo user 1, "about 15 hours with no Friday classes"): first status line 0.4 s; the first Gemini call ~9.4 s; card validated 15.9 s; first token 18.9 s; done 20.8 s (one run). In the browser, a run that searched 3 times took 34 s, and the 20 s note showed. A no-tool answer took 11 s. Stop takes effect at the next streamed chunk, because a Gemini call already in flight can't be interrupted.
 - **Tests:** backend `test_live.py` (47: events, replay, crash handling, owner checks, the SSE format, StreamGuard against 25 random chunkings, live turns, Stop, the endpoint). Front end: `stream.test.ts`, `useLiveProgress.test.ts`, `AIAdvisor.test.tsx` (23 more). Checked in the browser through Vite's proxy, so SSE isn't buffered.
+
+### Phase 5: demo hardening (Nov 30)
+
+- **`DEMO_MODE=true`** (set by `start_demo.bat` / `start_demo.sh`, with `DEV_PAGES=false`):
+  - No public refresh against SAU at startup.
+  - Connect mySAU opens no browser and writes nothing (`{runs: [], demo_mode: true}`). The course schedule already saved on this laptop is used, because re-importing the older committed CSV would mark newer sections inactive.
+  - If Gemini can't be reached, Flow answers the 5 scripted prompts from `backend/demo/flow_cache.json` (`cached: true`, shown as "Saved answer"). Cards are stored as section labels and re-resolved and re-checked by the checker every time. Recorded from the real model for demo user 1 with `scripts/record_flow_cache.py`.
+  - **Data:** the catalog, degree maps and course schedule were already local (the Phase 4 HTML snapshots don't exist yet, since Phase 4 hasn't run). `reset_demo.py` loads them from the repo files when missing.
+- **Bug found and fixed while recording:** past the 60 s deadline, the tool-less final call could come back as a tool call with no text, and the "answer now" retry was skipped, so a starter prompt got "Sorry, I couldn't come up with an answer". Forced final calls now say "answer now in plain text", and the retry runs even past the deadline. Regression test: `test_a_forced_final_call_asks_for_text...`.
+- **Health:** `app/health.py`, shared by `GET /health` (public, counts and yes/no only) and a startup report in the console. It covers the database and migrations, pgvector and embeddings, the course schedule, the catalog, the demo students, the Gemini configuration (never called) and the saved answers. HTTP 503 only when the database can't be reached, because start.ps1 and Playwright wait for a 2xx.
+- **`scripts/reset_demo.py`:**
+  - Runs migrations and loads only missing public data offline (it never replaces a newer schedule).
+  - Clears users 1–3's schedules, events and settings, then re-seeds; empties user 5; and empties user 4 with `--clear-returning`.
+  - Asks first unless `--yes`.
+  - Tested end to end on a throwaway database (`flowsaic_resettest`, created empty, reset twice, then dropped). It loaded everything from files, cleared a leftover schedule, duplicated nothing, and changed nothing on "no". It was not run on the team database, which holds saved schedules for users 1–2.
+- **One-command start:** `start_demo.bat` (calls `start.cmd`; `-Reset` resets first; refuses to reuse a backend that isn't in demo mode) and `start_demo.sh`.
+- **Error UI:**
+  - Connect mySAU showed the run's raw step code; it now maps to plain sentences (`connectErrorText`).
+  - A top-level `ErrorBoundary` replaces a crashed page with "Something went wrong on this page" and a Reload button.
+  - Every API error was already a friendly toast, and the backend never returns a stack trace.
+- **Accessibility on new UI:** Phase 3 added the live-progress ARIA region, Stop by keyboard (Escape) and focus-visible outlines. The demo badge and saved-answer note meet AA contrast (about 6.4:1 and 7:1).
+- **Verified in the browser** with `start_demo.bat` and a deliberately invalid Gemini key: the badge showed; Build My Schedule got its saved answer and re-checked card in about 4 s; an unscripted question got the calm offline reply; Connect mySAU as user 5 explained demo mode with no browser; the startup report printed all `[ OK ]`.
+- **M3 and M4 → `DEMO_RUNBOOK.md`:** don't present the mock Advisor Dashboard's Approve as real, and reset user 4 with `--clear-returning` before an audience.
+- **Tests:** backend 763 (`test_demo_mode.py`, `test_health.py`), front end 81, E2E 2; `npm run build` passes.
