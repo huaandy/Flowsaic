@@ -98,13 +98,14 @@ def all_text(request) -> str:
 
 # --- the student record -----------------------------------------------------------------------
 
-def test_record_has_the_facts_and_only_the_first_name():
+def test_record_has_the_facts_and_no_name():
     record = build_student_record(make_data())
     assert "Computer Science, BS (2026-2027 catalog" in record and "Classification: Junior" in record
     assert "Passed: CSCI 3103" in record and "In progress now: MATH 1023" in record
     assert "[required] CSCI 4203" in record and "[choice] MATH 3043" in record
     assert "[elective] CSCI 4353" in record
-    assert "First name: Alex" in record  # Victor's decision, Nov 18: the first name only
+    # Phase 2 (Nov 30): no name at all; Flow writes the {first_name} token and code fills it in.
+    assert "Alex" not in record and "{first_name}" in record
     assert "@" not in record and "Rivera" not in record
 
 
@@ -194,8 +195,8 @@ def test_flow_uses_tools_then_answers_with_the_first_name_only():
     assert requests[1]["contents"][-1].parts[0].function_response.name == "find_schedules"
     assert requests[0]["config"].automatic_function_calling.disable is True
     for request in requests:
-        # Privacy: the first name goes to Gemini (Nov 18); no last name, email or ID.
-        assert "First name: Alex" in all_text(request)
+        # Privacy (Phase 2): no name at all goes to Gemini, only the {first_name} token; no email or ID.
+        assert "Alex" not in all_text(request) and "{first_name}" in all_text(request)
         assert "Rivera" not in all_text(request) and "@demo" not in all_text(request)
 
 

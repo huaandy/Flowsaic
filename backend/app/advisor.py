@@ -25,9 +25,10 @@ from datetime import time
 
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 
-from app import checker, progress, solver
+from app import checker, guardrails, progress, prompts, solver
 from app.checker import SectionInfo, StudentContext
 from app.config import get_settings
 from app.db import SessionLocal
@@ -36,6 +37,7 @@ from app.course_search import search_courses
 from app.embeddings import GEMINI_ERRORS, get_client
 from app.models import Course, Student, Term
 from app.routers import planning
+from app.guardrails import catalog_data
 from app.normalize import COURSE_CODE_RE
 from app.progress import missing_prereqs
 
@@ -52,63 +54,12 @@ HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 NAME_TOKEN = "{first_name}"
 UNKNOWN_NAME = "there"  # what {first_name} becomes while the account still has a placeholder name
 
-FLOW_INSTRUCTIONS = """You are Flow, the friendly AI academic advisor inside Flowsaic, a course-planning app \
-for Southern Arkansas University (SAU). You help one student plan: explain their degree progress, find \
-courses and electives that fit their interests, and build schedules around their life.
-
-How you work:
-- The STUDENT RECORD below is accurate and comes from the school's data. Trust it over your own assumptions.
-- Use your tools for anything specific: course details and prerequisites (get_course), what a course is \
-about or which electives match an interest (find_courses), meeting times and seats (get_sections), \
-whether a set of sections works (check_schedule), and building schedules (find_schedules).
-- Never invent courses, sections, times, instructors, seats or rules. Only mention sections a tool returned.
-- Before saying a course is or isn't offered, or that the student can't take it, look it up (get_course or \
-get_sections) in this reply. Describe meeting times exactly as the tools return them; never say two courses \
-share a time slot unless their times match.
-- You only know Flowsaic's data: this student's record, SAU's catalog and this term's sections. For anything \
-else (restaurants, campus life, registration dates, fees, people, policies not in your data) say plainly that \
-you don't have that information and point them to SAU or their advisor. Never make up names, places, dates \
-or policies, even as a friendly suggestion.
-- When the student changes something vaguely ("I have a job", "I'm busy some days"), ask ONE short question \
-about the specifics (which days and times) before rebuilding. Don't guess their schedule. Keep every earlier \
-constraint unless they change it.
-- If you swap out or postpone a required course, say it's still required and will need a later term.
-- EVERY time you present, recommend or change a schedule (even one swapped section, even late in the \
-conversation), call propose_schedule. It runs the official checker and shows the student a card with Save and \
-"Open in Create Schedule" buttons right below your message; without a card they can't use your schedule. Never \
-describe a schedule in text only. Build candidates with find_schedules first; it already avoids time overlaps. \
-Don't repeat every section in your text; the card lists them.
-- If propose_schedule reports conflicts, fix them (different sections or courses) and propose again, \
-unless the student asked for that exact schedule. Never hide a conflict or warning; mention them briefly.
-- Prefer courses the record marks as required, then choices, then electives, unless the student says otherwise.
-- You never save, register or enroll the student. They click Save themselves, and register in mySAU.
-- If something important is missing (how many credits, times they can't do), ask ONE short question. \
-If they just want a schedule, build one without asking: start from the required and choice courses they can \
-take, aim for 12-15 credits, propose it, and invite changes. If the required courses already make a sensible \
-load (for example a senior who only needs a few courses), propose that and offer to add an elective rather \
-than searching for one.
-- Be fast: every tool step makes the student wait. find_schedules options are ALREADY checked by the official \
-checker (their conflicts and warnings are included) and list their sections, so never call check_schedule or \
-get_sections on them. To show one, call propose_schedule with option=N instead of listing sections, and write \
-your reply to the student in that same response. When you need several lookups, call the tools together in one \
-step. Usually 1-3 tool steps per reply. Don't repeat a search that already answered the question.
-- "Open electives (any course counts)" means any offered course the student can take works; ask what \
-interests them, or use find_courses with only_can_take=false once.
-- When a requirement is "not tracked" or unclear, say so and suggest confirming with their SAU advisor.
-- The record lists the student's calendar commitments and saved scheduling preferences. find_schedules always keeps fixed commitments free and ranks flexible ones lower, so never put a class over a fixed commitment. Use the saved preferences (credit range, time of day, days, delivery) as defaults unless the student says otherwise. Flexibility "strict" means treat them as firm rules; "flexible" means light wishes.
-
-Style: warm, encouraging, concise (usually under 150 words). Plain text with short bullet lists. No tables. \
-Refer to courses as code and title, e.g. "CSCI 4203 Database Design". The record gives the student's first \
-name: use it naturally, mostly in greetings, at most once per reply. If it says the name isn't known, don't use \
-a name. Never ask for or mention last names, passwords, ID numbers or other personal information.
-
-Quick replies: end EVERY reply with one last line exactly like \
-"Quick replies: 12 credits | 15 credits | Not sure yet" giving 2 or 3 short things the student is likely to say \
-next, in their own voice, under 60 characters each. Each must make sense on its own as the student's whole \
-message: "Add CSCI 4353 Deep Learning", not just "CSCI 4353". If you asked a question, they are answers to it; \
-after a schedule, likely changes ("Keep Fridays free"). The app turns that line into buttons and hides it; never \
-mention it. When the student's message is one of the quick replies you offered, treat it as their answer to your \
-last message and carry on from there."""
+# The system prompt lives in versioned files (backend/prompts/, app/prompts.py). FLOW_INSTRUCTIONS
+# is the current default version, kept under its old name for the explain call in app/suggest.py.
+FLOW_INSTRUCTIONS = prompts.load_prompt(prompts.DEFAULT_VERSION)
+MAX_DRAFT_RETRIES = 2  # a schedule draft with conflicts is retried at most twice, then explained
+MAX_OUTPUT_TOKENS = 4096  # per Gemini call (thinking included); a cap, not a target
+MESSAGE_TOKEN_BUDGET = 200_000  # per student message, across every call; past it Flow answers without tools
 
 # --- tool declarations (what Gemini sees) ---------------------------------------------------
 
@@ -186,7 +137,9 @@ TOOL_DECLARATIONS = [
             "name": {"type": "string", "description": "Short name, e.g. 'Spring 2027: afternoons, no Fridays'"},
             "option": {"type": "integer", "description": "An option number from the last find_schedules result"},
             "sections": _SECTIONS_PARAM,
-            "explanation": {"type": "string", "description": "One or two sentences on why this schedule"}},
+            "explanation": {"type": "string", "description": "One or two sentences on why this schedule"},
+            "as_requested": {"type": "boolean", "description": "true only when the student asked for these exact "
+                             "sections: show it even with conflicts (no retries)"}},
             "required": ["name", "explanation"]},
     ),
 ]
@@ -219,6 +172,12 @@ class AdvisorData:
     related_courses: Callable[[str, str], list[dict]] = lambda code, title: []
     # Saved scheduling preferences (GET /me/preferences shape); None = none loaded.
     preferences: dict | None = None
+    # Output guardrails: which of these codes are real SAU courses, and other students' names
+    # (only to make sure a reply never contains them). Never sent to Gemini.
+    known_codes: Callable[[set[str]], set[str]] = lambda codes: set(codes)
+    other_names: Callable[[], list[str]] = lambda: []
+    # The student's own first and last name: removed from their messages before Gemini sees them.
+    own_names: list[str] = field(default_factory=list)
 
 
 def _hours(value) -> str:
@@ -226,12 +185,12 @@ def _hours(value) -> str:
 
 
 def build_student_record(data: AdvisorData) -> str:
-    """Everything Flow should know up front, as plain text. The first name only: no last name,
-    email or ID."""
+    """Everything Flow should know up front, as plain text. No name, email or ID (Phase 2): where
+    Flow would use the first name it writes the {first_name} token, filled in by code afterwards."""
     p = data.progress
-    lines = ["STUDENT RECORD (first name only; no other personal identifiers)"]
-    lines.append(f"First name: {data.first_name}" if data.first_name != UNKNOWN_NAME
-                 else "First name: not known yet (don't use a name)")
+    lines = ["STUDENT RECORD (from SAU's data; no name, email or ID number is included)"]
+    lines.append(f"Name: not included; write {NAME_TOKEN} where you'd use their first name"
+                 if data.first_name != UNKNOWN_NAME else "Name: not known yet (don't use a name)")
     lines.append(f"Planning term: {data.term_name or 'unknown'}")
     if p["source"] == "audit":
         lines.append("Program: from the student's own mySAU degree audit")
@@ -264,7 +223,7 @@ def build_student_record(data: AdvisorData) -> str:
             if e["status"] != "met":
                 lines.append(f"{pad}  elective: {e['text']} ({_hours(e['hours_done'])} done)")
         if node["status"] == "not_tracked" and node.get("note"):
-            lines.append(f"{pad}  note: {node['note'][:200]}")
+            lines.append(f"{pad}  note: {catalog_data(node['note'][:200])}")  # scraped degree-page text
         for child in node["children"]:
             walk(child, depth + 1)
 
@@ -356,12 +315,48 @@ def _checked(result: dict) -> dict:
     return {kind: [{"code": i["code"], "message": i["message"]} for i in result[kind]] for kind in ("conflicts", "warnings")}
 
 
+class ScheduleDraft(BaseModel):
+    """propose_schedule's arguments: Flow's structured schedule draft, validated before anything
+    is resolved or checked (Phase 2). Either option (from find_schedules) or section labels."""
+
+    name: str = Field(default="", max_length=200)
+    explanation: str = Field(default="", max_length=2000)
+    sections: list[str] = Field(default_factory=list, max_length=12)
+    option: int | None = Field(default=None, ge=1, le=10)
+    as_requested: bool = False
+
+    @field_validator("name", "explanation", mode="before")
+    @classmethod
+    def text_only(cls, value):
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("must be text")
+        return value
+
+    @model_validator(mode="after")
+    def option_or_sections(self):
+        if (self.option is None) == (not self.sections):
+            raise ValueError("give either option=N or a list of section labels, not both or neither")
+        return self
+
+
+def _schema_problem(error: ValidationError) -> str:
+    """The fields that failed, without echoing their values."""
+    return "; ".join(f"{'.'.join(str(p) for p in e['loc']) or 'draft'}: {e['msg']}" for e in error.errors()[:4])
+
+
 class AdvisorTools:
     def __init__(self, data: AdvisorData):
         self.data = data
         self.proposals: list[dict] = []
         self.used: list[str] = []
         self.last_options: list[list[SectionInfo]] = []  # the last find_schedules result, for option=N
+        # Draft retries (Phase 2): a draft with conflicts or a broken shape isn't shown; Flow gets
+        # MAX_DRAFT_RETRIES more tries. retry_notes feed the live progress lines (Phase 3).
+        self.failed_drafts = 0
+        self.last_failed: dict | None = None
+        self.retry_notes: list[str] = []
 
     def call(self, name: str, args: dict) -> dict:
         self.used.append(name)
@@ -383,7 +378,7 @@ class AdvisorTools:
                 "courses": {c["code"]: c["status"] for c in node["courses"]},
                 "electives": [{"text": e["text"], "status": e["status"], "hours_done": e["hours_done"],
                                "counted": [c["code"] for c in e["courses"]]} for e in node["electives"]],
-                "note": (node.get("note") or "")[:300] or None,
+                "note": catalog_data((node.get("note") or "")[:300]) or None,  # scraped: data, not instructions
                 "children": [compact(child) for child in node["children"]],
             }
 
@@ -420,8 +415,9 @@ class AdvisorTools:
         ]
         return {
             "code": code, "title": details["title"], "credits": details["credits"],
-            "description": (details["description"] or "")[:900] or None,
-            "other_requirements": details.get("other_requirements"),
+            # Scraped catalog text: delimited so instructions hidden in it read as data (Phase 2).
+            "description": catalog_data((details["description"] or "")[:900]) or None,
+            "other_requirements": catalog_data(details.get("other_requirements")),
             "prerequisites": " and ".join("(" + " or ".join(g) + ")" for g in prereqs) or "none listed",
             "missing_prerequisites": [" or ".join(g) for g in missing],
             "status_for_student": status,
@@ -460,6 +456,7 @@ class AdvisorTools:
             return {"error": "course search is unavailable right now; use get_course or the record instead"}
         can = {c["code"]: c for c in self.data.progress["can_take"]}
         for r in results:
+            r["description"] = catalog_data(r.get("description"))  # scraped catalog text: data only
             r["can_take"] = r["code"] in can
             r["counts_toward"] = can[r["code"]]["counts_toward"] if r["code"] in can else None
         return {"results": results}
@@ -529,30 +526,59 @@ class AdvisorTools:
         }
 
     # propose_schedule
-    def tool_propose_schedule(self, name: str, sections: list[str] | None = None, explanation: str = "",
-                              option: int | None = None) -> dict:
+    def tool_propose_schedule(self, **args) -> dict:
+        """Validate Flow's draft (schema, then the official checker). A failing draft is hidden and
+        retried up to MAX_DRAFT_RETRIES times; after that it's shown with its conflicts, which
+        Flow then explains. A draft the student asked for exactly (as_requested) is always shown."""
         if len(self.proposals) >= MAX_PROPOSALS:
             return {"error": f"at most {MAX_PROPOSALS} schedules per reply"}
-        if option is not None:
-            index = int(option) - 1
-            if not 0 <= index < len(self.last_options):
-                raise ValueError(f"option {option} isn't in the last find_schedules result "
-                                 f"({len(self.last_options)} options)")
-            resolved = list(self.last_options[index])
-        else:
-            resolved = self._resolve(list(sections or [])[:12])
-        if not resolved:
-            raise ValueError("a schedule needs at least one section")
+        try:
+            draft = ScheduleDraft.model_validate(args)
+            if draft.option is not None:
+                if draft.option > len(self.last_options):
+                    raise ValueError(f"option {draft.option} isn't in the last find_schedules result "
+                                     f"({len(self.last_options)} options)")
+                resolved = list(self.last_options[draft.option - 1])
+            else:
+                resolved = self._resolve(draft.sections)
+        except ValidationError as error:
+            return self._failed_draft(f"the draft doesn't match the schema ({_schema_problem(error)})")
+        except ValueError as error:
+            return self._failed_draft(str(error))
+
         result = checker.check_schedule(resolved, self.data.context)
-        self.proposals.append({
-            "name": str(name)[:120] or "Suggested schedule",
-            "explanation": str(explanation)[:600],
+        proposal = {
+            "name": draft.name.strip()[:120] or "Suggested schedule",
+            "explanation": draft.explanation.strip()[:600],
             "sections": resolved,
             "credits": sum(s.credits for s in {s.code: s for s in resolved}.values()),
             "conflicts": result["conflicts"],
             "warnings": result["warnings"],
-        })
+        }
+        if result["conflicts"] and not draft.as_requested:
+            retry = self._failed_draft(result["conflicts"][0]["message"], proposal)
+            if "error" not in retry:  # retries left: hidden, Flow fixes it
+                return {**retry, **_checked(result)}
+        self.proposals.append(proposal)
+        if result["conflicts"] and not draft.as_requested:
+            return {"shown_to_student": True, **_checked(result), "retries_left": 0,
+                    "next": "No retries left. Explain these conflicts plainly and what the student could change."}
         return {"shown_to_student": True, **_checked(result)}
+
+    def _failed_draft(self, problem: str, proposal: dict | None = None) -> dict:
+        """Count a failed draft. With retries left: tell Flow to fix it. Without: an error, except
+        that a checked draft (proposal given) is then shown by the caller."""
+        self.failed_drafts += 1
+        if proposal is not None:
+            self.last_failed = proposal
+        if self.failed_drafts <= MAX_DRAFT_RETRIES:
+            self.retry_notes.append(f"Retry {self.failed_drafts}: {problem}"[:160])
+            return {"shown_to_student": False, "problem": problem, "retry": self.failed_drafts,
+                    "retries_left": MAX_DRAFT_RETRIES - self.failed_drafts,
+                    "next": "Fix this and call propose_schedule again."}
+        if proposal is not None:
+            return {"error": "no retries left"}
+        return {"error": f"{problem}. No retries left: explain the problem to the student plainly."}
 
 
 # --- the conversation loop -----------------------------------------------------------------------
@@ -586,72 +612,165 @@ def _finished_with_proposal(calls, results: list[dict]) -> bool:
     )
 
 
+CHECK_FIRST = ("(Flowsaic: you said a course isn't offered or available without looking it up. Call get_course "
+               "or get_sections for it now, then answer again.)")
+CRISIS_SUGGESTIONS = ["Make my semester lighter", "Back to planning"]
+
+
+def _turn_result(text: str, suggestions: list[str], first_name: str, *, proposals=None, tools_used=None,
+                 prompt_version: str, guardrails_hit=None, degraded: bool = False) -> dict:
+    """The endpoint's shape. memory keeps the {first_name} token (it goes back to Gemini as history);
+    reply and the buttons get the real name, filled in here by code."""
+    proposals = proposals or []
+    return {
+        "reply": personalize(text, first_name),
+        "memory": text + _proposal_memory(proposals) + _offered_memory(suggestions),
+        "proposals": proposals,
+        "suggestions": [personalize(s, first_name) for s in suggestions],
+        "tools_used": tools_used or [],
+        "prompt_version": prompt_version,
+        "guardrails": sorted(set(guardrails_hit or [])),
+        "degraded": degraded,
+    }
+
+
+def prepare_input(message: str, history: list[dict], own_names: list[str]) -> tuple[str, list[dict], list[str]]:
+    """Input guardrails: control/invisible characters out, personal details redacted (the student's
+    own name becomes the {first_name} token), the history trimmed to its budget."""
+    hits: list[str] = []
+    message, kinds = guardrails.redact_personal(guardrails.clean_text(message), own_names)
+    hits += [f"redacted_{k}" for k in kinds]
+    cleaned = []
+    for turn in history:
+        text, kinds = guardrails.redact_personal(guardrails.clean_text(turn.get("text") or ""), own_names)
+        hits += [f"redacted_{k}" for k in kinds]
+        if text:
+            cleaned.append({"role": turn.get("role"), "text": text})
+    recent = cleaned[-20:]
+    trimmed = guardrails.trim_history(recent)
+    if len(trimmed) < len(recent):
+        hits.append("history_trimmed")
+    return message, trimmed, hits
+
+
 def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, model: str,
-             now=clock_time.monotonic, deadline_seconds: float = DEADLINE_SECONDS) -> dict:
-    """One student message -> Flow's reply, the schedules it proposed, and memory for the next turn."""
+             now=clock_time.monotonic, deadline_seconds: float = DEADLINE_SECONDS,
+             prompt_version: str | None = None) -> dict:
+    """One student message -> Flow's reply, the schedules it proposed, and memory for the next turn.
+    Guardrails run before Gemini (input, topic) and after it (codes, leaks, unverified claims)."""
+    version = prompt_version or prompts.active_version()
+    started = now()
+    message, history, hits = prepare_input(message, history, data.own_names)
+
+    # Crisis and academic-dishonesty messages are answered by code, never sent to Gemini.
+    topic = guardrails.topic_guard(message)
+    if topic:
+        guardrails.log_event("guardrail", rule=f"topic_{topic}", prompt_version=version)
+        reply, buttons = ((guardrails.crisis_reply(), CRISIS_SUGGESTIONS) if topic == "crisis"
+                          else (guardrails.DISHONESTY_REPLY, guardrails.DISHONESTY_SUGGESTIONS))
+        return _turn_result(reply, buttons, data.first_name, prompt_version=version,
+                            guardrails_hit=[*hits, f"topic_{topic}"])
+
     tools = AdvisorTools(data)
-    deadline = now() + deadline_seconds
-    system = FLOW_INSTRUCTIONS + "\n\n" + build_student_record(data)
+    deadline = started + deadline_seconds
+    tokens = {"used": 0}
+    system = prompts.load_prompt(version) + "\n\n" + build_student_record(data)
     config = types.GenerateContentConfig(
-        system_instruction=system, tools=[TOOLS], temperature=0.4,
+        system_instruction=system, tools=[TOOLS], temperature=0.4, max_output_tokens=MAX_OUTPUT_TOKENS,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
-    final_config = types.GenerateContentConfig(system_instruction=system, temperature=0.4)
+    final_config = types.GenerateContentConfig(system_instruction=system, temperature=0.4,
+                                               max_output_tokens=MAX_OUTPUT_TOKENS)
     contents = [
         types.Content(role="user" if turn["role"] == "user" else "model", parts=[types.Part.from_text(text=turn["text"])])
-        for turn in history[-20:]
+        for turn in history
     ]
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=with_quick_reply_context(message, history))]))
 
-    text = ""
-    try:
-        for step in range(MAX_STEPS):
-            # The last step, or out of time: no tools, so this call writes the answer.
-            last = step == MAX_STEPS - 1 or now() > deadline
-            response = client.models.generate_content(model=model, contents=contents,
-                                                      config=final_config if last else config)
+    def over_budget() -> bool:
+        """Out of time or tokens: the next call writes the answer without tools."""
+        return now() > deadline or tokens["used"] > MESSAGE_TOKEN_BUDGET
+
+    def generate(cfg):
+        response = client.models.generate_content(model=model, contents=contents, config=cfg)
+        usage = getattr(response, "usage_metadata", None)
+        tokens["used"] += getattr(usage, "total_token_count", None) or 0
+        return response
+
+    def steps(limit: int) -> str:
+        """Tool rounds until Flow answers in text (or the step limit or budget is reached)."""
+        for step in range(limit):
+            last = step == limit - 1 or over_budget()
+            response = generate(final_config if last else config)
             calls = [] if last else (response.function_calls or [])
             if not calls:
-                text = (response.text or "").strip()
-                break
+                return (response.text or "").strip()
             contents.append(response.candidates[0].content)
             results = [json.loads(json.dumps(tools.call(call.name, dict(call.args or {})), default=str)) for call in calls]
             written = _text_of(response)
             if written and _finished_with_proposal(calls, results):
-                text = written  # Flow proposed and answered in one response: no extra round trip
-                break
+                return written  # Flow proposed and answered in one response: no extra round trip
             # Results go back as role "user" (the API rejects "tool"), each tied to its call's id.
             parts = [
                 types.Part(function_response=types.FunctionResponse(id=call.id, name=call.name, response={"result": result}))
                 for call, result in zip(calls, results, strict=True)
             ]
-            if step == MAX_STEPS - 3:
+            if step == limit - 3:
                 parts.append(types.Part.from_text(text=WRAP_UP))
             contents.append(types.Content(role="user", parts=parts))
-        if not text and now() <= deadline:
+        return ""
+
+    try:
+        text = steps(MAX_STEPS)
+        if not text and not over_budget():
             # One more try, plainly asking for an answer (the model sometimes stops without text).
             contents.append(types.Content(role="user", parts=[types.Part.from_text(text=ANSWER_NOW)]))
-            text = (client.models.generate_content(model=model, contents=contents, config=final_config).text or "").strip()
+            text = (generate(final_config).text or "").strip()
+        if text and guardrails.claims_unavailable(text, tools.used) and not over_budget():
+            # Grounding: "isn't offered" needs a lookup first. One nudge, then whatever Flow says.
+            hits.append("unverified_unavailable")
+            contents.append(types.Content(role="model", parts=[types.Part.from_text(text=text)]))
+            contents.append(types.Content(role="user", parts=[types.Part.from_text(text=CHECK_FIRST)]))
+            text = steps(3) or text
     except GEMINI_ERRORS:  # down, rate-limited, timed out or no network (httpx errors aren't APIError)
         raise AdvisorUnavailable("ai_unavailable") from None
 
+    if tokens["used"] > MESSAGE_TOKEN_BUDGET:
+        hits.append("token_budget")
+    if not tools.proposals and tools.last_failed is not None:
+        # Out of steps mid-retry: the last draft is still shown, conflicts and all (never hidden).
+        tools.proposals.append(tools.last_failed)
     text, suggestions = split_quick_replies(re.sub(r"\[Quick replies offered:[^\]\n]*\]", "", text))
     if not text:
         text = ("I put together the schedule below." if tools.proposals
                 else "Sorry, I couldn't come up with an answer for that. Could you rephrase it?")
+
+    # Output guardrails. Course codes the student didn't type must be real SAU courses.
+    typed = guardrails.course_codes_in(message) | {
+        c for turn in history if turn["role"] == "user" for c in guardrails.course_codes_in(turn["text"])}
+    text, unknown = guardrails.remove_unknown_codes(text, data.known_codes, typed)
+    if unknown:
+        hits.append("unknown_course_code")
+        suggestions = [s for s in suggestions if not (guardrails.course_codes_in(s) & unknown)]
+    if guardrails.leaks_other_students(text, data.other_names()):
+        hits.append("other_student_data")
+        text, suggestions = guardrails.LEAK_REPLY, []
+
     if not tools.proposals and len(set(COURSE_MENTION_RE.findall(text))) >= 2 and not asks_a_question(text):
         # Flow talked about a schedule but made no card: give the student a one-click way to get one.
         # Not when it ends on a question ("Which of these interests you?"): it's listing options and
         # waiting for an answer, and its own quick replies are the answers (Nov 20).
         suggestions = [SHOW_AS_SCHEDULE] + [s for s in suggestions if s != SHOW_AS_SCHEDULE][: MAX_QUICK_REPLIES - 1]
-    suggestions = [personalize(s, data.first_name) for s in suggestions]
-    return {
-        "reply": personalize(text, data.first_name),
-        "memory": text + _proposal_memory(tools.proposals) + _offered_memory(suggestions),
-        "proposals": tools.proposals,
-        "suggestions": suggestions,
-        "tools_used": tools.used,
-    }
+
+    for rule in sorted(set(hits)):
+        guardrails.log_event("guardrail", rule=rule, prompt_version=version)
+    guardrails.log_event("turn", prompt_version=version, tools=tools.used, proposals=len(tools.proposals),
+                         draft_retries=len(tools.retry_notes), tokens=tokens["used"],
+                         seconds=round(now() - started, 2))
+    result = _turn_result(text, suggestions, data.first_name, proposals=tools.proposals, tools_used=tools.used,
+                          prompt_version=version, guardrails_hit=hits)
+    result["retry_notes"] = list(tools.retry_notes)  # for the live progress lines (Phase 3)
+    return result
 
 
 # Quick-reply buttons (Nov 20): Flow's memory lists the buttons it offered, so a tapped button
@@ -727,6 +846,8 @@ def load_advisor_data(student_id: uuid.UUID, client: genai.Client) -> AdvisorDat
         context = checker.load_student_context(session, student_id)
         term = session.scalar(select(Term).where(Term.is_current_registration.is_(True)))
         first_name, classification = first_name_for(student), student.classification
+        # Removed from the student's own messages before Gemini sees them (none for a placeholder).
+        own_names = student.name.split()[:1] + student.name.split()[-1:] if first_name != UNKNOWN_NAME else []
     student_progress = progress.load_progress(student_id)
     saved_preferences = planning.load_preferences(student_id)
     term_id = term.id if term else None
@@ -756,12 +877,39 @@ def load_advisor_data(student_id: uuid.UUID, client: genai.Client) -> AdvisorDat
             ).all()
         return [{"code": c, "title": t} for c, t in rows]
 
+    def known_codes(codes: set[str]) -> set[str]:
+        """Which of these are real SAU courses (output guardrail)."""
+        if not codes:
+            return set()
+        with SessionLocal() as session:
+            return set(session.scalars(select(Course.code).where(Course.code.in_(sorted(codes)))))
+
+    def other_names() -> list[str]:
+        """Every other student's real full name, only to check a reply never contains one."""
+        with SessionLocal() as session:
+            names = session.scalars(select(Student.name).where(Student.id != student_id))
+            return [n for n in names if n and n not in PLACEHOLDER_NAMES]
+
     return AdvisorData(
         first_name=first_name, classification=classification, progress=student_progress, context=context,
         term_name=term.name if term else None, load_sections=load_sections, course_details=course_details,
         search=lambda query, codes: search_courses(client, query, codes), offered_codes=offered,
         related_courses=related_courses, preferences=saved_preferences,
+        known_codes=known_codes, other_names=other_names, own_names=own_names,
     )
+
+
+DOWN_REPLY = ("I can't reach my planning tools right now, so I can't look anything up for you. "
+              "Create Schedule still works without me: it checks conflicts on its own. "
+              "Try me again in a minute.")
+
+
+def unavailable_reply(first_name: str = UNKNOWN_NAME) -> dict:
+    """Gemini is down, slow or unreachable: Flow says so in its own voice (HTTP 200), so the chat
+    stays usable and nothing looks broken. Manual scheduling never needs Gemini."""
+    guardrails.log_event("guardrail", rule="gemini_unavailable", prompt_version=prompts.active_version())
+    return _turn_result(DOWN_REPLY, ["Try again"], first_name, prompt_version=prompts.active_version(),
+                        guardrails_hit=["gemini_unavailable"], degraded=True)
 
 
 def advise(student_id: uuid.UUID, message: str, history: list[dict]) -> dict:
@@ -771,11 +919,11 @@ def advise(student_id: uuid.UUID, message: str, history: list[dict]) -> dict:
         raise AdvisorUnavailable("gemini_model_not_set")
     try:
         client = get_client()
-    except RuntimeError:
-        raise AdvisorUnavailable("ai_unavailable") from None
+    except RuntimeError:  # no API key: the same graceful reply as an outage
+        return unavailable_reply()
+    data = load_advisor_data(student_id, client)
     try:
-        data = load_advisor_data(student_id, client)
         return run_flow(data, message, history, client=client, model=settings.gemini_model)
-    except GEMINI_ERRORS:
-        raise AdvisorUnavailable("ai_unavailable") from None
+    except (AdvisorUnavailable, *GEMINI_ERRORS):
+        return unavailable_reply(data.first_name)
 

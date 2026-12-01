@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app import advisor, solver
+from app import advisor, guardrails, solver
 from app import suggest as suggest_engine
 from app.auth import ApiError, current_student_id
 from app.checker import SectionInfo
@@ -74,6 +74,8 @@ class AdvisorReply(BaseModel):
     suggestions: list[str] = Field(default_factory=list,
                                    description="Up to 3 quick replies for buttons (send one as the next message)")
     tools_used: list[str]
+    prompt_version: str = Field(default="v2", description="The system prompt version that wrote this reply")
+    degraded: bool = Field(default=False, description="true = Gemini was unreachable; the reply says so")
 
 
 class Block(BaseModel):
@@ -141,8 +143,13 @@ def _run(student_id: uuid.UUID, message: str, history: list[dict]) -> dict:
         raise ApiError(401, "not_authenticated") from None
 
 
-@router.post("/advisor", response_model=AdvisorReply)
+@router.post("/advisor", response_model=AdvisorReply,
+             responses={429: {"description": '{ "error": "rate_limited" } (more than 8 a minute or 120 an hour)'}})
 def flow(body: AdvisorRequest, student_id: uuid.UUID = Depends(current_student_id)):
+    # Per-student rate limit (Phase 2): one person can't run up the Gemini bill or hog the laptop.
+    if not guardrails.flow_rate_limiter.allow(student_id):
+        guardrails.log_event("guardrail", rule="rate_limited")
+        raise ApiError(429, "rate_limited")
     result = _run(student_id, body.message, [t.model_dump() for t in body.history])
     return {**result, "proposals": [_proposal(p) for p in result["proposals"]]}
 

@@ -19,6 +19,7 @@ const MESSAGES: Record<string, string> = {
   invalid_credit_range: 'Minimum credits can’t be more than maximum credits.',
   gemini_model_not_set: 'Flow isn’t set up on this laptop yet. Double-click setup.cmd (it adds the missing setting), then restart start.cmd.',
   ai_unavailable: 'Flow can’t be reached right now. Check your internet connection and send it again.',
+  rate_limited: 'That’s a lot of messages in a row. Give Flow a minute, then send it again.',
   connect_already_running: 'A mySAU connect is already running. Finish signing in there.',
   student_not_found: 'Your account wasn’t found. Please sign in again.',
   pdf_unavailable: 'The schedule PDF can’t be made on this laptop yet. Double-click setup.cmd (it installs the browser Flowsaic uses), then restart start.cmd.',

@@ -29,3 +29,6 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Flow event logs (content-free, but still local only)
+backend/logs/

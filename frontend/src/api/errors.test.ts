@@ -7,7 +7,7 @@ const CODES = [
   'network_error', 'server_error', 'not_authenticated', 'invalid_credentials', 'invalid_request',
   'schedule_has_conflicts', 'schedule_not_found', 'section_not_found', 'section_not_in_term', 'term_not_found',
   'term_not_supported', 'course_not_found', 'event_not_found', 'too_many_events', 'invalid_credit_range',
-  'gemini_model_not_set', 'ai_unavailable', 'connect_already_running', 'student_not_found', 'pdf_unavailable',
+  'gemini_model_not_set', 'ai_unavailable', 'rate_limited', 'connect_already_running', 'student_not_found', 'pdf_unavailable',
 ]
 
 describe('friendlyError', () => {

@@ -59,6 +59,15 @@ class Settings(BaseSettings):
     # the demo so nothing but the product answers. Even when on, their data needs a sign-in.
     dev_pages: bool = True
 
+    # Flow (Phase 2). The system prompt version: a file backend/prompts/flow_system_<version>.md.
+    flow_prompt_version: str = "v2"
+    # One JSON line per Flow turn and guardrail trigger, content-free (app/guardrails.py).
+    # Relative to backend/; empty = don't write the file (the log lines still go to the console).
+    flow_event_log: str = "logs/flow_events.jsonl"
+    # Who Flow points a student in crisis to, beside 988. Put SAU Counseling Services' verified
+    # phone number and location here; the default names them without guessing a number.
+    counseling_contact: str = "SAU Counseling Services on campus (contact details are on saumag.edu)"
+
     @property
     def cors_origins(self) -> list[str]:
         """frontend_origins as a list. A "*" entry is dropped: credentials need exact origins."""

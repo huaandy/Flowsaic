@@ -107,7 +107,7 @@ def test_one_gemini_call_explains_and_never_picks():
     assert request["config"].tools is None  # Gemini can't change the schedule
     sent = request["contents"][0].parts[0].text
     assert "CSCI 4203-001" in sent and "Build my schedule for next term." in sent
-    assert "First name: Alex" in request["config"].system_instruction
+    assert "Alex" not in request["config"].system_instruction  # Phase 2: the token, never the name
     assert codes(result.sections) == ["CSCI 4203", "CSCI 4353", "MATH 3043"]
     assert [w["code"] for w in result.warnings] == ["section_full"]  # the checker still runs
 
@@ -140,13 +140,13 @@ def test_propose_by_option_number():
     result = tools.call("propose_schedule", {"name": "Plan", "option": 1, "explanation": "x"})
     assert result["shown_to_student"] is True
     assert [s.label for s in tools.proposals[0]["sections"]] == [b["label"] for b in found["options"][0]["sections"]]
-    assert "isn't in the last find_schedules result" in tools.call(
-        "propose_schedule", {"name": "Plan", "option": 9, "explanation": "x"})["error"]
+    retry = tools.call("propose_schedule", {"name": "Plan", "option": 9, "explanation": "x"})
+    assert "isn't in the last find_schedules result" in retry["problem"] and retry["retries_left"] == 1
 
 
 def test_propose_by_option_needs_a_search_first():
-    error = AdvisorTools(make_data()).call("propose_schedule", {"name": "Plan", "option": 1, "explanation": "x"})
-    assert "0 options" in error["error"]
+    retry = AdvisorTools(make_data()).call("propose_schedule", {"name": "Plan", "option": 1, "explanation": "x"})
+    assert "0 options" in retry["problem"] and retry["shown_to_student"] is False
 
 
 def proposal_with_text(text, args):
