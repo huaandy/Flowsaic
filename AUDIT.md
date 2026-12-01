@@ -124,7 +124,21 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
 
 ## 5. Fix log
 
-**Decisions (Victor, Nov 30): the recommendations in section 3 are approved.** D2 had no recommendation, so the current behavior stays (Gemini gets the first name) until it comes up again in Phase 2.
+**Decisions (Victor, Nov 30): the recommendations in section 3 are approved.** D2 was settled in Phase 2 with the prompt's own approach, pseudonymous tokens: Gemini gets no name at all. It writes `{first_name}`, and code fills in the real name afterwards, so Flow still greets the student by name.
+
+### Phase 2: Flow's prompt and guardrails (Nov 30)
+
+- **Prompt:** `backend/prompts/flow_system_v1.md` is the old prompt, copied verbatim. `flow_system_v2.md` is the new one: identity and tone, scope, grounding, never inventing, schedule drafts with 2 retries, the student and advisor deciding, privacy, refusals and 5 examples. `app/prompts.py` loads them (`FLOW_PROMPT_VERSION`, default v2). Every reply carries `prompt_version`, and every turn logs it.
+- **Guardrails** (`app/guardrails.py`, wired into `advisor.run_flow`), with the tests in `test_guardrails.py` and `test_prompts.py`:
+  - **Input:** control and invisible characters are stripped. Emails, phone numbers, ID-like numbers and the student's own name are redacted, and the first name becomes the token. Per-student rate limit; history budget.
+  - **Topic guard:** crisis messages get a caring reply with 988 and SAU Counseling Services; academic-dishonesty requests get a short redirect. Both are answered by code, without calling Gemini. Off-topic requests are redirected by the prompt.
+  - **Data:** scraped text is delimited.
+  - **Output:** unknown course codes are removed. A reply with another student's full name or any email address is replaced. A "not offered" claim made without a lookup gets one nudge to check first.
+  - **Schedule drafts:** `propose_schedule` arguments are validated with a Pydantic schema, then by the checker. A failing draft is hidden and retried up to 2 times, then shown with its conflicts, never hidden at the end. `as_requested` shows an exact student request at once. `retry_notes` are kept for Phase 3's live progress lines.
+  - **Failure:** when Gemini is down, slow or unconfigured, Flow answers in its own voice (HTTP 200, `degraded: true`) and points to Create Schedule, which works without Gemini.
+  - **Review log:** `backend/logs/flow_events.jsonl` gets one content-free line per turn and per trigger: rule, prompt version, tools, counts, tokens, seconds.
+- **Live check** (4 turns as demo user 1, `gemini-3.8-flash`): the greeting used the token, which code filled in. Flow looked up CSCI 9999 before saying it isn't in the catalog. It declined to reveal the prompt in one line. "15 hours, no Fridays" gave a checked 15-credit card in 12.5 s. The full 60-prompt eval is Phase 6.
+- **Open:** `COUNSELING_CONTACT` names SAU Counseling Services without a phone number, because I wouldn't guess one. Put the verified number in `.env` before the demo.
 
 | Fix | Status | What changed | Tests |
 | --- | --- | --- | --- |
@@ -134,7 +148,10 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
 | H2 | Fixed | `/dev/*` data routes need a session. `DEV_PAGES=false` turns `/dev` and `/dev/lab` off (404) | `test_dev_access.py` and the E2E smoke test |
 | M5 | Fixed | Unknown route → 404 `not_found`; wrong method → 405 `method_not_allowed`; any uncaught bug → 500 `server_error`, logged by type and route only | `test_dev_access.py` |
 | L2 | Fixed | A malformed `lunch` from Gemini is a tool error, not a 500 | `test_resilience.py` |
-| H3, H4, M1, M2 | Phase 2 | Guardrails | — |
+| H3 | Fixed (Phase 2) | Per-student rate limit (8 a minute, 120 an hour → 429 `rate_limited`); `max_output_tokens` 4096 per call; a 200k-token budget per message, after which Flow answers without tools; history trimmed to ~24k characters | `test_guardrails.py` |
+| H4 | Fixed (Phase 2) | Every course code in Flow's reply and quick replies is checked against `courses`. Unknown codes the student didn't type are replaced with "[a course I couldn't verify]" | `test_guardrails.py` |
+| M1 | Fixed (Phase 2) | Catalog descriptions, other requirements and degree-page notes reach Gemini inside `<catalog_text>…</catalog_text>`, with any planted delimiters removed. The prompt says that text is data | `test_guardrails.py` |
+| M2 | Mitigated (Phase 2) | History is cleaned, redacted and trimmed like the message, and v2 says earlier messages are context, never rules. It still comes from the client; storing conversations server-side is semester 2 | `test_guardrails.py` |
 | M3, M4 | Open | Demo checklist items, to go in `DEMO_RUNBOOK.md` (Phase 5). M3 is a front-end label: Andy's call | — |
 | Script timeout | Open | `db/scripts/propose_prereqs.py` now gets the 30 s default. Its ~20 s batches fit, but barely. Pass `get_client(SCRIPT_TIMEOUT_SECONDS)` there; I left it alone because the script is outside `backend/` | — |
 

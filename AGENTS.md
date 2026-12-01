@@ -4,6 +4,28 @@ Shared rules for every AI coding tool on this team and every teammate. Cursor re
 
 The source of truth for scope, data and API shapes is the team's **Flowsaic Semester 1 Contract** doc, **version 2 (Nov 17, 2026)**. It replaces version 1 (Nov 11) and the old "Data & API Contracts" doc. If this file and the contract disagree, the contract wins. Fix this file.
 
+## What changed on Nov 30, Phase 2 (Victor, branch `backend/final-pre-demo`): Flow's prompt and guardrails
+
+No database or migration change. Two small API additions and one behavior change for `POST /ai/advisor`.
+
+- **Everyone (privacy rule changed, replaces Nov 18):** Gemini gets **no name at all**. The STUDENT RECORD says to write the token `{first_name}`, and code fills in the real name afterwards in `reply` and `suggestions`. `memory` keeps the token. The student's own first and last name, emails, phone numbers and ID-like numbers are also redacted from their messages and history before anything goes to Gemini. Flow still greets students by name.
+- **Prompt:** Flow's system prompt now lives in versioned files, `backend/prompts/flow_system_v1.md` (the old one, unchanged) and `flow_system_v2.md` (the current one). They're loaded by `app/prompts.py`; `FLOW_PROMPT_VERSION` in `.env` picks the version, default `v2`. **Never edit a version in place: copy it to a new version.** Never put names, emails, keys or student data in a prompt file (a test checks).
+- **Andy, `POST /ai/advisor` changes:**
+  - New response fields: `prompt_version` (e.g. `"v2"`) and `degraded`.
+  - When Gemini is down or unreachable, the endpoint now answers **200** with `degraded: true` and a calm reply in Flow's voice (and a "Try again" button), instead of 502 `ai_unavailable`. The chat just shows it like any reply.
+  - New error: 429 `{ "error": "rate_limited" }` past 8 messages a minute or 120 an hour per student (toast text added in `api/errors.ts`).
+  - 503 `gemini_model_not_set` is unchanged.
+- **Guardrails in code** (`app/guardrails.py`; tests in `tests/test_guardrails.py` and `test_prompts.py`):
+  - Crisis messages get a caring reply with 988 and SAU Counseling Services, and academic-dishonesty requests a short redirect. Both are answered by code, never sent to Gemini.
+  - Course codes Flow writes must exist in `courses`, unless the student typed them.
+  - A reply naming another student or containing an email address is replaced.
+  - "Isn't offered" without a lookup gets one nudge to check first.
+  - Scraped catalog and degree text reaches Gemini inside `<catalog_text>` delimiters, as data.
+  - Schedule drafts (`propose_schedule`) are schema-checked, then checker-checked. A failing draft is retried up to 2 times before it's shown with its conflicts. A new `as_requested` argument shows an exact student request at once.
+  - Each call has a 4,096 output-token cap, and each message a 200k-token budget.
+  - Every turn and trigger writes one content-free line to `backend/logs/flow_events.jsonl` (gitignored; `FLOW_EVENT_LOG` to move it or turn it off).
+- **Before the demo:** set `COUNSELING_CONTACT` in `.env` to SAU Counseling Services' verified phone number and location. The default names the service without a number.
+
 ## What changed on Nov 30, evening (Victor, branch `backend/final-pre-demo`)
 
 Pre-demo hardening, Phase 1. See **[AUDIT.md](AUDIT.md)** for the architecture, the ranked risks and the fix log. No database, migration or endpoint change.
@@ -466,6 +488,7 @@ An endpoint is done when it matches the contract, has tests, and passes `pytest`
 - **Nov 20: prereq alternative sets.** A prereq alternative can be a set of courses needed together (`+` in the CSV, `course_prereqs.alt_set`, migration `0004`). Lecture/lab pairs are read by a narrow parser rule; anything else ambiguous stays blank for a person. Reviewed hand fixes live in `data/course_prereq_overrides.csv`, applied after every rebuild. Gemini may only propose fixes offline into a review file; it never decides what is enforced.
 - **Nov 20: demo users carry the team's names.** Users 1–3 are Andy Hua, Aaron Ezell and Victor Santamaria with made-up records, seeded commitments and preferences. Renamed in place, never duplicated.
 - **Nov 30: the Semester Planner leaves mock.** Andy's call: no student should see a made-up roadmap, and planned credits should count toward the projections. It uses real courses through existing read-only endpoints and stays on the device (no new endpoint, no contract change); storing plans in the backend is semester 2.
+- **Nov 30: no name to Gemini (Victor, pre-demo Phase 2).** This reverses the Nov 18 first-name rule. The STUDENT RECORD carries a `{first_name}` token, and code fills in the name after Gemini answers. Students still see their name, and Gemini never does. Flow's prompt is versioned in files (v1 kept for comparison), and the guardrails that matter run in code, not only in the prompt.
 - **Nov 20: schedule PDF instead of a submit.** With no advisor side yet, Submit for approval downloads an advisor-ready PDF (`GET /schedules/{id}/pdf`) rendered by the Chromium already installed for mySAU. It shows commitments by category, day and time only, and never the student's email or ID.
 
 ## Open questions (don't build around these yet)
