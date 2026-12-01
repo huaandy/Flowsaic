@@ -221,3 +221,86 @@ def test_the_retry_shows_as_an_honest_line_in_the_modal():
     steps.status("sections retrying")
     retry = [e for e in task.snapshot() if e["type"] == "retry"]
     assert [(e["n"], e["label"]) for e in retry] == [(1, "Retry 1: mySAU didn't send the course schedule; asking again…")]
+
+
+# --- the loading screen over mySAU after sign-in (Dec 1) -----------------------------------------------
+
+FAKE_HOME = """<!doctype html><html><body>
+<nav><a href="/ICS/schedule" id="sched">Course Schedule</a> <a href="#" id="acad">Academics</a></nav>
+<iframe srcdoc="<p>frame</p>"></iframe>
+<script>document.getElementById('acad').onclick = e => { e.preventDefault(); document.title = 'clicked'; };</script>
+</body></html>"""
+
+
+@pytest.fixture
+def chromium_page():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch(headless=True)
+        except Exception:
+            pytest.skip("Chromium is not installed (uv run playwright install chromium)")
+        context = browser.new_context()
+        # A fake mySAU on a fake host: nothing leaves the laptop.
+        context.route("https://mysau.test/**", lambda route: route.fulfill(
+            status=200, content_type="text/html",
+            body=FAKE_HOME if route.request.url.endswith("/ICS/") else "<p id='next'>Schedule page</p>"))
+        page = context.new_page()
+        page.goto("https://mysau.test/ICS/")
+        try:
+            yield context, page
+        finally:
+            context.close()
+            browser.close()
+
+
+def covered(page) -> bool:
+    return page.evaluate("[...document.documentElement.children].some(e => e.getAttribute('aria-hidden') === 'true'"
+                         " && getComputedStyle(e).position === 'fixed')")
+
+
+def test_the_loading_screen_covers_mysau_but_the_exports_still_click_through(chromium_page):
+    context, page = chromium_page
+    connect.show_loading_screen(context, page, {"sections", "audit"})
+    assert covered(page)
+    # Playwright's selectors never see the screen's words, and its clicks reach mySAU underneath.
+    assert page.get_by_text("degree audit").count() == 0 and page.get_by_text("Flowsaic").count() == 0
+    page.get_by_role("link", name="Academics").click(timeout=3_000)
+    assert page.title() == "clicked"
+    # mySAU's own frames aren't covered; the screen follows every page the export opens.
+    assert not page.frames[1].evaluate("document.documentElement.children.length > 2")
+    page.get_by_role("link", name="Course Schedule").click(timeout=3_000)
+    page.wait_for_selector("#next")
+    assert covered(page)
+    popup = context.new_page()
+    popup.goto("https://mysau.test/ICS/other")
+    assert covered(popup)
+
+
+def test_showing_it_twice_adds_one_screen(chromium_page):
+    context, page = chromium_page
+    connect.show_loading_screen(context, page, {"sections"})
+    page.evaluate(connect.LOADING_SCRIPT.replace("__TEXT__", '{"what": "", "keep": ""}'))
+    assert page.evaluate("[...document.documentElement.children].filter(e => e.getAttribute('aria-hidden') === 'true').length") == 1
+
+
+def test_the_loading_screen_names_only_what_is_fetched():
+    assert connect.loading_text({"sections", "audit"})["what"] == \
+        "Getting the course schedule and your degree audit from mySAU…"
+    assert connect.loading_text({"audit"})["what"] == "Getting your degree audit from mySAU…"
+    assert "minute" not in connect.loading_text({"sections"})["keep"]  # Victor: no time promise
+
+
+def test_a_screen_that_cant_be_shown_never_fails_the_connect():
+    class Broken:
+        def add_init_script(self, script):
+            raise RuntimeError("page closed")
+
+    connect.show_loading_screen(Broken(), None, {"sections"})  # no exception
+
+
+def test_the_headed_flow_shows_it_right_after_sign_in():
+    source = open(connect.__file__, encoding="utf-8").read()
+    body = source[source.index("def _run_headed("):source.index("def _run_sign_in_then_headless(")]
+    assert body.index('status("signed in")') < body.index("show_loading_screen(") < body.index("run_exports(")

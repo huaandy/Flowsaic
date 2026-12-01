@@ -14,6 +14,7 @@ The browser opens on the machine running the backend. Fine for the demo laptop; 
 problem for semester 2 (noted in AGENTS.md).
 """
 
+import json
 import logging
 import re
 import time
@@ -40,6 +41,73 @@ RECEIVED_PAGE = (
     "<p><strong>Flowsaic received this file.</strong></p>"
     "<p>Keep this window open. Flowsaic continues on its own and closes it when it's done.</p></body>"
 )
+
+# The loading screen shown over mySAU once the student is signed in, so they see one calm page
+# instead of the browser clicking through mySAU on its own. It must never get in the exports' way:
+# - pointer-events: none, so Playwright's clicks (and its hit-target check) reach mySAU underneath;
+# - a closed shadow root and aria-hidden, so get_by_role / get_by_text never see its words;
+# - styles set through the DOM and the spinner through element.animate, which mySAU's page rules
+#   (Content-Security-Policy) allow, unlike <style> tags;
+# - main window only, not mySAU's frames. It reads nothing from the page.
+LOADING_SCRIPT = """(() => {
+  if (window.top !== window) return;
+  const text = __TEXT__;
+  const key = Symbol.for('flowsaic.loading');
+  const box = (words, style) => {
+    const node = document.createElement('div');
+    node.textContent = words || '';
+    Object.assign(node.style, style);
+    return node;
+  };
+  const mount = () => {
+    if (window[key]) return;
+    const root = document.documentElement;
+    if (!root) {  // a brand-new page: cover it the moment <html> exists, before mySAU paints
+      new MutationObserver((_, watch) => {
+        if (document.documentElement) { watch.disconnect(); mount(); }
+      }).observe(document, { childList: true });
+      return;
+    }
+    const host = document.createElement('div');
+    host.setAttribute('aria-hidden', 'true');
+    Object.assign(host.style, { position: 'fixed', inset: '0', zIndex: '2147483647', pointerEvents: 'none' });
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const panel = box('', { position: 'absolute', inset: '0', background: '#f6f7fb', display: 'flex',
+      flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: '24px',
+      textAlign: 'center', color: '#1f2937', fontFamily: 'system-ui, "Segoe UI", sans-serif' });
+    const spinner = box('', { width: '40px', height: '40px', borderRadius: '50%', border: '4px solid #dbe1ee',
+      borderTopColor: '#4f46e5', boxSizing: 'border-box' });
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      spinner.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 900, iterations: Infinity });
+    }
+    panel.append(box('Flowsaic', { fontSize: '24px', fontWeight: '700' }), spinner,
+      box(text.what, { fontSize: '17px', maxWidth: '560px' }),
+      box(text.keep, { fontSize: '14px', color: '#4b5563', maxWidth: '460px' }));
+    shadow.append(panel);
+    root.append(host);
+    window[key] = true;
+  };
+  mount();
+})()"""
+
+
+def loading_text(fetch: set[str]) -> dict[str, str]:
+    """What the loading screen says, naming only what this connect fetches."""
+    parts = [words for kind, words in (("sections", "the course schedule"), ("audit", "your degree audit"))
+             if kind in fetch]
+    return {"what": f"Getting {' and '.join(parts) or 'your data'} from mySAU…",
+            "keep": "Keep this window open. It closes by itself when it's done."}
+
+
+def show_loading_screen(context, page, fetch: set[str]) -> None:
+    """Cover every page this browser opens from now on (and the current one) with the loading
+    screen. Purely cosmetic: if it can't be shown, the connect goes on exactly as before."""
+    script = LOADING_SCRIPT.replace("__TEXT__", json.dumps(loading_text(fetch)))
+    try:
+        context.add_init_script(script)
+        page.evaluate(script)
+    except Exception as error:
+        log.info("loading screen not shown (%s)", type(error).__name__)
 
 
 # Playwright error messages quote the page (element HTML, URLs), so they are never stored.
@@ -498,6 +566,8 @@ def _run_headed(fetch: set[str], status: Callable[[str], None]) -> Captured:
             status("waiting for the student to sign in")
             wait_for_login(page)
             status("signed in")
+            # From here on the student sees Flowsaic's loading screen, not mySAU being clicked.
+            show_loading_screen(context, page, fetch)
             step = "export"
             run_exports(context, page, fetch, status, result)
         except ConnectError:
