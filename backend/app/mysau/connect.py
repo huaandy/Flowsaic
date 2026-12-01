@@ -99,12 +99,27 @@ def loading_text(fetch: set[str]) -> dict[str, str]:
             "keep": "Keep this window open. It closes by itself when it's done."}
 
 
+def keep_in_front(page) -> Callable:
+    """A context 'page' handler: when an export opens a new tab (the audit's Printable Degree Audit
+    link does), switch straight back to the loading-screen tab. Seen live Dec 1: Chromium showed
+    the new tab, still blank while mySAU built the PDF, instead of the loading screen. The file is
+    captured from the network (capture_file), which works the same in a background tab."""
+    def front(_new_page) -> None:
+        try:
+            page.bring_to_front()
+        except Exception:
+            pass  # cosmetic only: never fail an export over which tab is showing
+    return front
+
+
 def show_loading_screen(context, page, fetch: set[str]) -> None:
     """Cover every page this browser opens from now on (and the current one) with the loading
-    screen. Purely cosmetic: if it can't be shown, the connect goes on exactly as before."""
+    screen, and keep that tab in front. Purely cosmetic: if it can't be shown, the connect goes on
+    exactly as before."""
     script = LOADING_SCRIPT.replace("__TEXT__", json.dumps(loading_text(fetch)))
     try:
         context.add_init_script(script)
+        context.on("page", keep_in_front(page))
         page.evaluate(script)
     except Exception as error:
         log.info("loading screen not shown (%s)", type(error).__name__)

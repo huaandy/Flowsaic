@@ -304,3 +304,36 @@ def test_the_headed_flow_shows_it_right_after_sign_in():
     source = open(connect.__file__, encoding="utf-8").read()
     body = source[source.index("def _run_headed("):source.index("def _run_sign_in_then_headless(")]
     assert body.index('status("signed in")') < body.index("show_loading_screen(") < body.index("run_exports(")
+
+
+def test_a_new_tab_from_an_export_sends_the_student_back_to_the_loading_screen():
+    # Live, Dec 1: the audit's Printable Degree Audit link opened a new tab, and Chromium showed
+    # it (blank while mySAU built the PDF) instead of the loading screen. Checked on the real
+    # screen with a headed Chromium; Playwright reports every tab as visible, so here it's a fake.
+    calls, handlers = [], {}
+
+    class Page:
+        def bring_to_front(self):
+            calls.append("front")
+
+        def evaluate(self, script):
+            pass
+
+    class Context:
+        def add_init_script(self, script):
+            pass
+
+        def on(self, event, handler):
+            handlers[event] = handler
+
+    connect.show_loading_screen(Context(), Page(), {"audit"})
+    handlers["page"](object())  # the export opens a tab
+    assert calls == ["front"]
+
+
+def test_switching_tabs_back_can_never_fail_an_export():
+    class Closed:
+        def bring_to_front(self):
+            raise RuntimeError("Target page, context or browser has been closed")
+
+    connect.keep_in_front(Closed())(object())  # no exception
