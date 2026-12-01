@@ -313,3 +313,21 @@ def test_a_forced_final_call_asks_for_text_and_an_empty_one_is_retried_past_the_
     assert result["reply"] == "Take CSCI 4203 Database Design this spring."
     assert advisor.ANSWER_NOW in all_text(requests[1])  # the forced call said "answer now"
     assert requests[1]["config"].tools is None and len(requests) == 3
+
+
+def test_an_answer_cut_off_by_the_output_cap_is_redone_in_full():
+    """Seen in the eval (N04, Nov 30): a 3-semester plan stopped mid-word at the output cap."""
+    cut = types.GenerateContentResponse(candidates=[types.Candidate(
+        content=types.Content(role="model", parts=[types.Part.from_text(text="Fall 2027: CSCI 3203 Assem")]),
+        finish_reason=types.FinishReason.MAX_TOKENS)])
+    result, requests = run("Plan my next 3 semesters", [cut, text_response("Here is the plan in short: ...")])
+    assert result["reply"] == "Here is the plan in short: ..." and "answer_cut_off" in result["guardrails"]
+    assert advisor.FINISH_IN_FULL in all_text(requests[1])
+
+
+def test_a_complete_answer_is_not_redone():
+    done = types.GenerateContentResponse(candidates=[types.Candidate(
+        content=types.Content(role="model", parts=[types.Part.from_text(text="All set.")]),
+        finish_reason=types.FinishReason.STOP)])
+    result, requests = run("hi", [done])
+    assert len(requests) == 1 and result["reply"] == "All set."

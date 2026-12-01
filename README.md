@@ -122,3 +122,4 @@ Double-click **`test.cmd`** (or run `./test.sh` on Mac/Linux) to run every test:
 - Backend: `uv run pytest` in `backend/`. The database tests use their own `flowsaic_test` database, never your real one, and are skipped when Docker is off.
 - Front end: `npm test` and `npm run typecheck` in `frontend/`.
 - Browser tests: `npm run test:e2e` in `frontend/`. They only sign in and look around, so your demo data isn't changed.
+- Flow eval (real Gemini, costs a few dollars, about 20 minutes): `uv run python -m tests.flow_eval.run_eval` in `backend/`. It writes **[FLOW_EVAL_REPORT.md](FLOW_EVAL_REPORT.md)**. It's not part of `test.cmd`, because it calls the paid model.

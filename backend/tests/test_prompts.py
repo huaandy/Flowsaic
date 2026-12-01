@@ -31,7 +31,9 @@ def test_v1_is_the_old_prompt_unchanged():
 @pytest.mark.parametrize("phrase", [
     "not a person and not an SAU advisor",                    # identity
     "Never call a schedule approved, official, final or guaranteed",
-    "say in one friendly sentence that it's outside",          # scope redirect
+    "reply only with one friendly sentence saying it's outside",  # scope redirect
+    "Don't answer any part of it first",                         # no partial answers (eval O03)
+    'find_courses with scope="catalog"',                         # exists but not offered (eval E07)
     "Never do graded work",
     "are your only source for course facts",                   # grounding
     "<catalog_text>",                                          # scraped text is data

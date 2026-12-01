@@ -34,6 +34,7 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.demo_seed import PLACEHOLDER_EMAILS, PLACEHOLDER_NAMES
 from app.course_search import search_courses
+from app.course_search import text_matches as course_text_matches
 from app.embeddings import GEMINI_ERRORS, get_client
 from app.models import Course, Student, Term
 from app.routers import planning
@@ -58,7 +59,12 @@ UNKNOWN_NAME = "there"  # what {first_name} becomes while the account still has 
 # is the current default version, kept under its old name for the explain call in app/suggest.py.
 FLOW_INSTRUCTIONS = prompts.load_prompt(prompts.DEFAULT_VERSION)
 MAX_DRAFT_RETRIES = 2  # a schedule draft with conflicts is retried at most twice, then explained
-MAX_OUTPUT_TOKENS = 4096  # per Gemini call (thinking included); a cap, not a target
+# Per Gemini call, thinking included; a ceiling, not a target. 4,096 cut a 3-semester plan off
+# mid-word (eval N04, Nov 30), because the model's thinking counts too. MESSAGE_TOKEN_BUDGET
+# still bounds the cost of a whole message.
+MAX_OUTPUT_TOKENS = 16_384
+FINISH_IN_FULL = ("(Flowsaic: your last answer was cut off. Answer again completely, in under 180 words: "
+                  "summarize instead of listing everything.)")
 MESSAGE_TOKEN_BUDGET = 200_000  # per student message, across every call; past it Flow answers without tools
 
 # --- tool declarations (what Gemini sees) ---------------------------------------------------
@@ -84,11 +90,13 @@ TOOL_DECLARATIONS = [
     ),
     types.FunctionDeclaration(
         name="find_courses",
-        description="Search course descriptions by meaning (e.g. 'security', 'working with animals'). "
-                    "By default searches only courses the student can take this term.",
+        description="Search courses by meaning or name (e.g. 'security', 'Generative AI'). scope: 'can_take' "
+                    "(default) = courses the student can take this term; 'offered' = any course offered this term; "
+                    "'catalog' = every SAU course, offered or not (use it before saying a course doesn't exist).",
         parameters_json_schema={"type": "object", "properties": {
             "query": {"type": "string"},
-            "only_can_take": {"type": "boolean", "description": "Default true. False = any course offered this term."}},
+            "scope": {"type": "string", "enum": ["can_take", "offered", "catalog"]},
+            "only_can_take": {"type": "boolean", "description": "Older form of scope: false = 'offered'."}},
             "required": ["query"]},
     ),
     types.FunctionDeclaration(
@@ -178,6 +186,8 @@ class AdvisorData:
     other_names: Callable[[], list[str]] = lambda: []
     # The student's own first and last name: removed from their messages before Gemini sees them.
     own_names: list[str] = field(default_factory=list)
+    # Courses whose code or title matches the words (find_courses scope 'catalog'): [{code, title, description}]
+    title_matches: Callable[[str], list[dict]] = lambda query: []
     # Which demo student this is, for saved demo answers (app/demo_cache.py). Never sent to Gemini.
     student_email: str = ""
 
@@ -446,23 +456,37 @@ class AdvisorTools:
         return "offered, not on the student's remaining plan"
 
     # find_courses (RAG)
-    def tool_find_courses(self, query: str, only_can_take: bool = True) -> dict:
+    def tool_find_courses(self, query: str, scope: str | None = None, only_can_take: bool = True) -> dict:
+        """RAG search over course descriptions. scope 'catalog' (Phase 6) searches every SAU course,
+        offered or not, and adds title matches, so Flow can't conclude a course doesn't exist just
+        because it isn't offered this term (the eval caught "SAU has no Generative AI course")."""
         query = str(query).strip()[:300]
         if not query:
             raise ValueError("query is empty")
-        codes = [c["code"] for c in self.data.progress["can_take"]] if only_can_take else sorted(self.data.offered_codes)
-        if not codes:
-            return {"results": [], "note": "nothing to search: the student has no courses they can take listed"}
+        scope = scope if scope in ("can_take", "offered", "catalog") else ("can_take" if only_can_take else "offered")
+        if scope == "catalog":
+            codes = None
+        else:
+            codes = [c["code"] for c in self.data.progress["can_take"]] if scope == "can_take" else sorted(self.data.offered_codes)
+            if not codes:
+                return {"results": [], "note": "nothing to search: the student has no courses they can take listed"}
         try:
             results = self.data.search(query, codes)
         except (*GEMINI_ERRORS, RuntimeError):  # incl. no network: Flow carries on without search
+            results = None
+        if scope == "catalog":
+            # Title matches first: a course named in the question is found even if search is down.
+            seen = {r["code"] for r in results or []}
+            results = [m for m in self.data.title_matches(query) if m["code"] not in seen] + (results or [])
+        if results is None:
             return {"error": "course search is unavailable right now; use get_course or the record instead"}
         can = {c["code"]: c for c in self.data.progress["can_take"]}
         for r in results:
             r["description"] = catalog_data(r.get("description"))  # scraped catalog text: data only
             r["can_take"] = r["code"] in can
             r["counts_toward"] = can[r["code"]]["counts_toward"] if r["code"] in can else None
-        return {"results": results}
+            r["offered_this_term"] = r["code"] in self.data.offered_codes
+        return {"results": results[:10], "scope": scope}
 
     # get_sections
     def tool_get_sections(self, codes: list[str]) -> dict:
@@ -650,14 +674,23 @@ class FlowStopped(Exception):
     """The student pressed Stop (the stream closed): end the turn with what was shown."""
 
 
+def _cut_off(response) -> bool:
+    """True if Gemini stopped because it hit the output cap (finish reason MAX_TOKENS)."""
+    reason = getattr(response, "finish_reason", None)
+    if reason is None and getattr(response, "candidates", None):
+        reason = response.candidates[0].finish_reason
+    return str(getattr(reason, "name", reason) or "").upper().endswith("MAX_TOKENS")
+
+
 class _Streamed:
     """A streamed Gemini response put back together, shaped like a GenerateContentResponse for
     the loop (function_calls, text, candidates, usage_metadata). Parts are kept as they came,
     thought signatures included, so the history sent back stays valid."""
 
-    def __init__(self, parts: list, usage):
+    def __init__(self, parts: list, usage, finish_reason=None):
         self.parts = parts
         self.usage_metadata = usage
+        self.finish_reason = finish_reason  # from the last chunk: MAX_TOKENS = the reply was cut off
         self.candidates = [types.Candidate(content=types.Content(role="model", parts=parts))]
 
     @property
@@ -755,6 +788,8 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
     ]
     contents.append(types.Content(role="user", parts=[types.Part.from_text(text=with_quick_reply_context(message, history))]))
 
+    truncated = {"yes": False}  # the last answer stopped at the output cap
+
     def over_budget() -> bool:
         """Out of time or tokens: the next call writes the answer without tools."""
         return now() > deadline or tokens["used"] > MESSAGE_TOKEN_BUDGET
@@ -774,10 +809,12 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
         if live is None:
             response = client.models.generate_content(model=model, contents=contents, config=cfg)
         else:
-            parts, usage, calling = [], None, False
+            parts, usage, calling, finish = [], None, False, None
             for chunk in client.models.generate_content_stream(model=model, contents=contents, config=cfg):
                 check_stop()
                 usage = getattr(chunk, "usage_metadata", None) or usage
+                if chunk.candidates and chunk.candidates[0].finish_reason:
+                    finish = chunk.candidates[0].finish_reason
                 content = chunk.candidates[0].content if chunk.candidates else None
                 for part in (content.parts if content else None) or []:
                     parts.append(part)
@@ -785,7 +822,7 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
                         calling = True
                     elif part.text and not part.thought and not calling:
                         live.token(guard["now"].feed(part.text))
-            response = _Streamed(parts, usage)
+            response = _Streamed(parts, usage, finish)
             live.step_done(step_id)
         usage = getattr(response, "usage_metadata", None)
         tokens["used"] += getattr(usage, "total_token_count", None) or 0
@@ -821,6 +858,8 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
             response = generate(final_config if last else config)
             calls = [] if last else (response.function_calls or [])
             if not calls:
+                if _cut_off(response):
+                    truncated["yes"] = True
                 return (response.text or "").strip()
             contents.append(response.candidates[0].content)
             results = [run_tool(call) for call in calls]
@@ -839,6 +878,18 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
 
     try:
         text = steps(MAX_STEPS)
+        if text and truncated["yes"]:
+            # The answer hit the output cap mid-sentence: ask once for a complete, shorter one, so
+            # the student never sees half an answer. The page drops the cut-off text (reset).
+            hits.append("answer_cut_off")
+            if live is not None:
+                live.step_started("finish", "Tightening the answer…", reset=True)
+                guard["now"] = guardrails.StreamGuard(data.known_codes, typed, other_names, data.first_name)
+            truncated["yes"] = False
+            contents.append(types.Content(role="model", parts=[types.Part.from_text(text=text)]))
+            contents.append(types.Content(role="user", parts=[types.Part.from_text(text=FINISH_IN_FULL)]))
+            retried = (generate(final_config).text or "").strip()
+            text = retried or text
         if not text:
             # One more try, plainly asking for an answer (the model sometimes stops without text).
             # Even past the deadline: one more bounded call beats "Sorry, I couldn't answer".
@@ -1026,6 +1077,8 @@ def load_advisor_data(student_id: uuid.UUID, client: genai.Client) -> AdvisorDat
         search=lambda query, codes: search_courses(client, query, codes), offered_codes=offered,
         related_courses=related_courses, preferences=saved_preferences,
         known_codes=known_codes, other_names=other_names, own_names=own_names, student_email=student_email,
+        title_matches=lambda query: [{"code": m["code"], "title": m["title"], "description": (m["description"] or "")[:400]}
+                                     for m in course_text_matches(query, 5)],
     )
 
 
