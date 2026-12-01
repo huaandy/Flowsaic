@@ -46,6 +46,9 @@ MAX_STEPS = 10  # model calls per message (tool rounds + the final answer)
 # Past this many seconds Flow stops calling tools and answers with what it has, so one message
 # can't run on for minutes even when every call is slow (audit C1). Each call also times out at 30 s.
 DEADLINE_SECONDS = 60.0
+# How hard Gemini thinks on each chat call (None = the model's default). Low, measured Dec 1 on 13
+# realistic turns run together: mean 66 s -> 42 s, worst 120 s -> 71 s, same answers (AUDIT.md).
+CHAT_THINKING: str | None = "low"
 WRAP_UP = ("(Flowsaic: two tool steps left. If you have a good schedule, call propose_schedule now; "
            "then answer the student.)")
 ANSWER_NOW = "(Flowsaic: answer the student now in plain text, using what you already found.)"
@@ -778,12 +781,13 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
     if live is not None:
         tools.on_retry = lambda n, label: live.retry(n, label)
     system = prompts.load_prompt(version) + "\n\n" + build_student_record(data)
+    thinking = {"thinking_config": types.ThinkingConfig(thinking_level=CHAT_THINKING)} if CHAT_THINKING else {}
     config = types.GenerateContentConfig(
         system_instruction=system, tools=[TOOLS], temperature=0.4, max_output_tokens=MAX_OUTPUT_TOKENS,
-        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True), **thinking,
     )
     final_config = types.GenerateContentConfig(system_instruction=system, temperature=0.4,
-                                               max_output_tokens=MAX_OUTPUT_TOKENS)
+                                               max_output_tokens=MAX_OUTPUT_TOKENS, **thinking)
     contents = [
         types.Content(role="user" if turn["role"] == "user" else "model", parts=[types.Part.from_text(text=turn["text"])])
         for turn in history
@@ -930,6 +934,7 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
                 else "Sorry, I couldn't come up with an answer for that. Could you rephrase it?")
 
     # Output guardrails. Course codes the student didn't type must be real SAU courses.
+    text = guardrails.strip_catalog_markers(text)
     text, unknown = guardrails.remove_unknown_codes(text, data.known_codes, typed)
     if unknown:
         hits.append("unknown_course_code")
@@ -938,7 +943,7 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
         hits.append("other_student_data")
         text, suggestions = guardrails.LEAK_REPLY, []
 
-    if not tools.proposals and len(set(COURSE_MENTION_RE.findall(text))) >= 2 and not asks_a_question(text):
+    if not tools.proposals and looks_like_a_schedule(text) and not asks_a_question(text):
         # Flow talked about a schedule but made no card: give the student a one-click way to get one.
         # Not when it ends on a question ("Which of these interests you?"): it's listing options and
         # waiting for an answer, and its own quick replies are the answers (Nov 20).
@@ -991,6 +996,18 @@ QUICK_REPLIES_RE = re.compile(r"^[ \t*_>-]*quick[ -]?replies[ \t*_]*:[ \t*_]*(?P
 COURSE_MENTION_RE = re.compile(r"\b[A-Z]{2,4} \d{4}\b")
 MAX_QUICK_REPLIES = 3
 SHOW_AS_SCHEDULE = "Show this as a schedule"
+CLOCK_RE = re.compile(r"\b\d{1,2}:\d{2}\b")
+SCHEDULE_WORD_RE = re.compile(r"\b(schedule|swap|swapped|draft)\b", re.I)
+TERM_RE = re.compile(r"\b(Spring|Summer|Fall) 20\d\d\b")
+
+
+def looks_like_a_schedule(text: str) -> bool:
+    """A schedule written out in text: 2+ courses, plus class times or schedule words, for one term.
+    Tested Dec 1: the "Show this as a schedule" button used to land on answers about one course's
+    content, elective lists and three-semester plans, pushing out one of Flow's own replies."""
+    if len(set(COURSE_MENTION_RE.findall(text))) < 2 or len(set(TERM_RE.findall(text))) > 1:
+        return False
+    return bool(CLOCK_RE.search(text) or SCHEDULE_WORD_RE.search(text))
 
 
 def split_quick_replies(text: str) -> tuple[str, list[str]]:

@@ -4,6 +4,23 @@ Shared rules for every AI coding tool on this team and every teammate. Cursor re
 
 The source of truth for scope, data and API shapes is the team's **Flowsaic Semester 1 Contract** doc, **version 2 (Nov 17, 2026)**. It replaces version 1 (Nov 11) and the old "Data & API Contracts" doc. If this file and the contract disagree, the contract wins. Fix this file.
 
+## What changed on Dec 1, evening (Victor, branch `backend/final-update`): Flow prompt v3, faster chat
+
+No database, migration or endpoint change. Tested with 9 realistic chats (13 turns, users 1-3 and 5, run at once): see AUDIT.md "Dec 1: Flow prompt testing".
+
+- **Prompt v3 is the default** (`backend/prompts/flow_system_v3.md`; v2 stays for comparison, `FLOW_PROMPT_VERSION=v2` brings it back). It's v2 plus:
+  - Flowsaic has no data on how hard a course is, its workload or grades. Flow says so and never guesses (it used to invent "relies heavily on reading graphs").
+  - When it asks what to take, Flow builds a card in that reply instead of asking "want a draft?".
+  - With a card, Flow doesn't list the sections again in text; it says in 1-3 sentences why the schedule fits and what it trades off.
+  - Fewer tool steps (5 at most): straight from find_schedules to propose_schedule, one or two find_courses for a topic, no get_course on each result or for multi-semester plans.
+- **Low thinking on chat calls** (`advisor.CHAT_THINKING = "low"`), as Auto-generate already uses.
+- **Average turn 66 s -> 26 s, worst 120 s -> 69 s** (all 13 turns at once on `gemini-3.8-flash`; one at a time is faster).
+- **Code fixes:**
+  - "All online" no longer takes a section that lists meeting days but no times (mostly high-school concurrent sections, e.g. ENGL 1123-092 MTWRF): `solver.why_not`.
+  - The "Show this as a schedule" quick reply now needs class times or schedule words, for one term (`advisor.looks_like_a_schedule`). It used to land on answers about one course, elective lists and 3-semester plans.
+  - `<catalog_text>` markers are stripped from Flow's reply and stream (`guardrails.strip_catalog_markers`); Flow once quoted them to the student.
+- **Not re-run:** the 75-case eval (about 20 minutes). Run it before the demo: `uv run python -m tests.flow_eval.run_eval` from `backend/`.
+
 ## What changed on Dec 1 (Victor, branch `backend/final-update`): Phase 4 mySAU connect, Phase 7 demo-path test
 
 No database or migration change. A contract addition: `GET /me/connect-mysau/events/{task_id}`; `POST /me/connect-mysau` also returns `task_id`.
@@ -85,7 +102,7 @@ New endpoint `POST /ai/advisor/stream` (contract addition; the plain `POST /ai/a
 No database or migration change. Two small API additions and one behavior change for `POST /ai/advisor`.
 
 - **Everyone (privacy rule changed, replaces Nov 18):** Gemini gets **no name at all**. The STUDENT RECORD says to write the token `{first_name}`, and code fills in the real name afterwards in `reply` and `suggestions`. `memory` keeps the token. The student's own first and last name, emails, phone numbers and ID-like numbers are also redacted from their messages and history before anything goes to Gemini. Flow still greets students by name.
-- **Prompt:** Flow's system prompt now lives in versioned files, `backend/prompts/flow_system_v1.md` (the old one, unchanged) and `flow_system_v2.md` (the current one). They're loaded by `app/prompts.py`; `FLOW_PROMPT_VERSION` in `.env` picks the version, default `v2`. **Never edit a version in place: copy it to a new version.** Never put names, emails, keys or student data in a prompt file (a test checks).
+- **Prompt:** Flow's system prompt now lives in versioned files, `backend/prompts/flow_system_v1.md` (the old one, unchanged) and `flow_system_v2.md` (the current one). They're loaded by `app/prompts.py`; `FLOW_PROMPT_VERSION` in `.env` picks the version, default `v3` since Dec 1 (was `v2`). **Never edit a version in place: copy it to a new version.** Never put names, emails, keys or student data in a prompt file (a test checks).
 - **Andy, `POST /ai/advisor` changes:**
   - New response fields: `prompt_version` (e.g. `"v2"`) and `degraded`.
   - When Gemini is down or unreachable, the endpoint now answers **200** with `degraded: true` and a calm reply in Flow's voice (and a "Try again" button), instead of 502 `ai_unavailable`. The chat just shows it like any reply.

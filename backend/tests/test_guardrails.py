@@ -287,7 +287,7 @@ def test_the_event_log_is_content_free(tmp_path, monkeypatch):
     kinds = {(e["kind"], e.get("rule")) for e in lines}
     assert ("turn", None) in kinds and ("guardrail", "redacted_id_number") in kinds
     assert ("guardrail", "topic_dishonesty") in kinds
-    assert all(e.get("prompt_version") == "v2" for e in lines if e["kind"] == "turn")
+    assert all(e.get("prompt_version") == "v3" for e in lines if e["kind"] == "turn")
     raw = path.read_text(encoding="utf-8")
     for private in ("900123456", "failing", "CHEM", "CSCI 4353", "essay"):
         assert private not in raw
@@ -331,3 +331,12 @@ def test_a_complete_answer_is_not_redone():
         finish_reason=types.FinishReason.STOP)])
     result, requests = run("hi", [done])
     assert len(requests) == 1 and result["reply"] == "All set."
+
+
+def test_catalog_markers_never_reach_the_student():
+    # Dec 1: Flow quoted a description with its <catalog_text> markers around it.
+    quoted = "The catalog says:\n<catalog_text>An introduction to microeconomic analysis.</catalog_text>\nDone."
+    assert guardrails.strip_catalog_markers(quoted) == "The catalog says:\nAn introduction to microeconomic analysis.\nDone."
+    guard = guardrails.StreamGuard(lambda codes: set(), set(), [], "Alex")
+    shown = guard.feed(quoted) + guard.finish()
+    assert "catalog_text" not in shown and "microeconomic analysis" in shown

@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     mysau_headless_scrape: bool = False
 
     # Flow (Phase 2). The system prompt version: a file backend/prompts/flow_system_<version>.md.
-    flow_prompt_version: str = "v2"
+    flow_prompt_version: str = "v3"
     # One JSON line per Flow turn and guardrail trigger, content-free (app/guardrails.py).
     # Relative to backend/; empty = don't write the file (the log lines still go to the console).
     flow_event_log: str = "logs/flow_events.jsonl"

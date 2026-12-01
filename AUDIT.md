@@ -297,3 +297,24 @@ A check of the original prompt found two Phase 1 test items that were only partl
 - **Happy path and 404 for every endpoint:** `test_db_integration.py::test_every_route_has_a_success_case_and_its_404s` calls each of the 36 non-dev routes once on real SQL, plus the 404 of every route that takes an id (course, schedule and its PDF, event, refresh run, connect task, `/connect/mysau`'s student). Gemini, the mySAU browser and the scrapers are faked; every handler and query is real. It fails when a new route has no success case there. The `/dev` pages stay in `test_dev.py` / `test_dev_access.py`.
 - **Catalog course pages on saved snapshots:** the parser was tested only on a hand-written page. Three real pages were saved (one request each, at robots.txt's 120 s delay) and are now pinned against `course_info.csv` (see Phase 4).
 - **Still open:** losing the network during a connect is tested with a fake browser only; the live-mode E2E test cancels the Connect modal instead of signing in (Duo can't be automated; the real connect was verified by hand three times); `db/scripts/propose_prereqs.py` has no Gemini timeout (outside `backend/`); `pnpm-lock.yaml` is behind `package-lock.json`.
+
+
+### Dec 1: Flow prompt testing (30 minutes)
+
+Nine realistic chats, 13 turns, on the real database (read-only), all at once, `gemini-3.8-flash`: a CS junior asking what to take, then "nothing before 10am", then a swap; a freshman with a 7-9:30 am job needing 12 hours, then "is ECON 2103 hard?"; a senior asking what's left and whether he can finish in spring; a prereq question (CSCI 4932); online only; an "easy fun elective"; a new student with no record; a 3-semester plan; T/R only at 12 credits.
+
+| Run | Mean turn | Worst turn |
+| --- | --- | --- |
+| v2, default thinking (before) | 66.0 s | 120.4 s (3-semester plan, 14 steps) |
+| v2, low thinking | 42.1 s | 71.0 s |
+| v3, low thinking (now) | 25.5 s | 68.7 s |
+
+Found and fixed:
+- **Made-up difficulty:** "is ECON 2103 hard?" got invented study advice. v3 says Flowsaic has no difficulty data and quotes the catalog only (verified in the v3 run).
+- **No card when asked "what should I take":** v2 listed courses and asked "want a draft?". v3 builds the card (verified for users 1-3).
+- **Slow, repeated tools:** get_sections and check_schedule on already-checked options, get_course per course for plans and elective searches. v3 caps steps and says what to skip; low thinking makes each step faster.
+- **Logic bug, online only:** a section with days but no times counted as online (ENGL 1123-092, MTWRF). Fixed in the solver.
+- **Misplaced "Show this as a schedule" button** on non-schedule answers. Fixed with `looks_like_a_schedule`.
+- **`<catalog_text>` markers shown to the student** (seen in the v3 run). Stripped in code, stream included.
+
+Still seen: one v3 run of the Walmart chat listed the schedule in text with no card (it now gets the "Show this as a schedule" button); in the low-thinking v2 run the 3-semester plan hit Flow's "can't reach my tools" reply, most likely Gemini pushing back on nine chats at once. The 75-case eval was not re-run in the 30 minutes.

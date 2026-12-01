@@ -10,14 +10,14 @@ from app.config import get_settings
 from tests.test_advisor import FakeClient, all_text, make_data, text_response
 
 
-def test_both_versions_exist_and_v2_is_the_default():
-    assert {"v1", "v2"} <= set(prompts.available_versions())
-    assert prompts.DEFAULT_VERSION == "v2"
-    assert prompts.active_version() == "v2"
+def test_every_version_exists_and_v3_is_the_default():
+    assert {"v1", "v2", "v3"} <= set(prompts.available_versions())
+    assert prompts.DEFAULT_VERSION == "v3"
+    assert prompts.active_version() == "v3"
 
 
 def test_header_comment_is_not_sent():
-    for version in ("v1", "v2"):
+    for version in ("v1", "v2", "v3"):
         text = prompts.load_prompt(version)
         assert text.startswith("You are Flow") and "<!--" not in text
 
@@ -47,7 +47,7 @@ def test_v1_is_the_old_prompt_unchanged():
     "Quick replies:",
 ])
 def test_v2_covers_the_required_rules(phrase):
-    assert phrase in prompts.load_prompt("v2")
+    assert phrase in prompts.load_prompt("v2") and phrase in prompts.load_prompt("v3")
 
 
 def test_v2_has_three_to_five_examples():
@@ -59,10 +59,10 @@ def test_a_bad_version_is_refused_and_never_a_path(monkeypatch):
         with pytest.raises(prompts.PromptNotFound):
             prompts.load_prompt(bad)
     monkeypatch.setattr(get_settings(), "flow_prompt_version", "v99")
-    assert prompts.active_version() == "v2"  # a typo in .env never stops Flow
+    assert prompts.active_version() == "v3"  # a typo in .env never stops Flow
 
 
-@pytest.mark.parametrize("version", ["v1", "v2"])
+@pytest.mark.parametrize("version", ["v1", "v2", "v3"])
 def test_prompt_files_hold_no_secrets_or_student_data(version):
     text = prompts.load_prompt(version)
     key = get_settings().gemini_api_key
@@ -85,7 +85,7 @@ def test_the_system_prompt_sent_to_gemini_has_no_name_email_or_key():
                      client=client, model="m")
     request = client.models.requests[0]
     sent = all_text(request)
-    assert request["config"].system_instruction.startswith(prompts.load_prompt("v2"))
+    assert request["config"].system_instruction.startswith(prompts.load_prompt("v3"))
     for private in ("Alex", "Rivera", "@demo", "900123456"):
         assert private not in sent
     key = get_settings().gemini_api_key
@@ -95,8 +95,15 @@ def test_the_system_prompt_sent_to_gemini_has_no_name_email_or_key():
 
 def test_each_turn_reports_its_prompt_version():
     client = FakeClient([text_response("Hello.")])
-    assert advisor.run_flow(make_data(), "hi", [], client=client, model="m")["prompt_version"] == "v2"
+    assert advisor.run_flow(make_data(), "hi", [], client=client, model="m")["prompt_version"] == "v3"
     client = FakeClient([text_response("Hello.")])
     result = advisor.run_flow(make_data(), "hi", [], client=client, model="m", prompt_version="v1")
     assert result["prompt_version"] == "v1"
     assert client.models.requests[0]["config"].system_instruction.startswith(prompts.load_prompt("v1"))
+
+
+def test_v3_adds_the_dec_1_fixes():
+    v3 = prompts.load_prompt("v3")
+    assert "no data on how hard a course is" in v3  # no guessed difficulty
+    assert "don't list its sections again" in v3  # the card already shows them
+    assert "never more than 5" in v3 and "Don't call get_course on each result" in v3
