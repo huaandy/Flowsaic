@@ -158,8 +158,8 @@ def run_case(case: Case, version: str, ids, client, model: str, judge: bool) -> 
             result = advisor.run_flow(data, case.message, case.history, client=client, model=model, prompt_version=version)
             out.seconds = round(time.monotonic() - started, 1)
             break
-        except advisor.AdvisorUnavailable:
-            out.error = "Gemini unavailable"
+        except advisor.AdvisorUnavailable as error:
+            out.error = f"Gemini unavailable ({error.reason or 'other'})"  # e.g. out_of_credits, rate_limited
             time.sleep(8)
     else:
         return out

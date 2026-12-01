@@ -35,7 +35,7 @@ from app.db import SessionLocal
 from app.demo_seed import PLACEHOLDER_EMAILS, PLACEHOLDER_NAMES
 from app.course_search import search_courses
 from app.course_search import text_matches as course_text_matches
-from app.embeddings import GEMINI_ERRORS, get_client
+from app.embeddings import FAILURE_HELP, GEMINI_ERRORS, NEEDS_ACTION, gemini_failure_reason, get_client
 from app.models import Course, Student, Term
 from app.routers import planning
 from app.guardrails import catalog_data
@@ -155,11 +155,13 @@ TOOLS = types.Tool(function_declarations=TOOL_DECLARATIONS)
 
 
 class AdvisorUnavailable(RuntimeError):
-    """Gemini isn't configured or can't be reached. .code is the API error code."""
+    """Gemini isn't configured or can't be reached. .code is the API error code; .reason says why
+    (embeddings.FAILURE_HELP: out_of_credits, rate_limited, network...), for the logs."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, reason: str | None = None):
         super().__init__(code)
         self.code = code
+        self.reason = reason
 
 
 # --- the data Flow works from ----------------------------------------------------------------
@@ -904,8 +906,8 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
             contents.append(types.Content(role="model", parts=[types.Part.from_text(text=text)]))
             contents.append(types.Content(role="user", parts=[types.Part.from_text(text=CHECK_FIRST)]))
             text = steps(3) or text
-    except GEMINI_ERRORS:  # down, rate-limited, timed out or no network (httpx errors aren't APIError)
-        raise AdvisorUnavailable("ai_unavailable") from None
+    except GEMINI_ERRORS as error:  # down, rate-limited, out of credits, timed out or no network
+        raise AdvisorUnavailable("ai_unavailable", gemini_failure_reason(error)) from None
     except FlowStopped:
         # Stop: keep what the student already saw; nothing else is sent (the stream is closed).
         shown = guard["now"].shown_raw.strip()
@@ -1085,13 +1087,31 @@ def load_advisor_data(student_id: uuid.UUID, client: genai.Client) -> AdvisorDat
 DOWN_REPLY = ("I can't reach my planning tools right now, so I can't look anything up for you. "
               "Create Schedule still works without me: it checks conflicts on its own. "
               "Try me again in a minute.")
+# When waiting won't help (out of credits, no key...): no "in a minute" promise. The student never
+# hears why; the person running the laptop sees it in the console and the event log.
+DOWN_REPLY_LATER = DOWN_REPLY.replace("Try me again in a minute.", "Try me again a little later.")
+_last_console_warning: dict[str, float] = {}
 
 
-def unavailable_reply(first_name: str = UNKNOWN_NAME) -> dict:
-    """Gemini is down, slow or unreachable: Flow says so in its own voice (HTTP 200), so the chat
-    stays usable and nothing looks broken. Manual scheduling never needs Gemini."""
-    guardrails.log_event("guardrail", rule="gemini_unavailable", prompt_version=prompts.active_version())
-    return _turn_result(DOWN_REPLY, ["Try again"], first_name, prompt_version=prompts.active_version(),
+def warn_operator(reason: str) -> None:
+    """Say in the console why Flow can't reach Gemini and what to do, at most once a minute per
+    reason, so the start.cmd window explains the problem instead of filling up."""
+    now = clock_time.monotonic()
+    if now - _last_console_warning.get(reason, -1e9) >= 60:
+        _last_console_warning[reason] = now
+        import logging
+
+        logging.getLogger("flowsaic.flow").warning("Flow can't reach Gemini (%s): %s", reason, FAILURE_HELP[reason])
+
+
+def unavailable_reply(first_name: str = UNKNOWN_NAME, reason: str = "other") -> dict:
+    """Gemini is down, slow, unreachable or out of credits: Flow says so in its own voice (HTTP 200),
+    so the chat stays usable and nothing looks broken. Manual scheduling never needs Gemini."""
+    reason = reason if reason in FAILURE_HELP else "other"
+    guardrails.log_event("guardrail", rule="gemini_unavailable", reason=reason, prompt_version=prompts.active_version())
+    warn_operator(reason)
+    reply = DOWN_REPLY_LATER if reason in NEEDS_ACTION else DOWN_REPLY
+    return _turn_result(reply, ["Try again"], first_name, prompt_version=prompts.active_version(),
                         guardrails_hit=["gemini_unavailable"], degraded=True)
 
 
@@ -1112,9 +1132,10 @@ def advise(student_id: uuid.UUID, message: str, history: list[dict], *, live=Non
         live.step_done("record")
     try:
         if client is None:
-            raise AdvisorUnavailable("ai_unavailable")
+            raise AdvisorUnavailable("ai_unavailable", "no_key")
         return run_flow(data, message, history, client=client, model=settings.gemini_model, live=live, present=present)
-    except (AdvisorUnavailable, *GEMINI_ERRORS):
+    except (AdvisorUnavailable, *GEMINI_ERRORS) as error:
+        reason = getattr(error, "reason", None) or gemini_failure_reason(error)
         # Demo mode: a scripted demo prompt gets its saved answer (cards re-checked); anything else,
         # or outside demo mode, gets Flow's calm "can't reach my tools" reply.
         if settings.demo_mode:
@@ -1122,6 +1143,7 @@ def advise(student_id: uuid.UUID, message: str, history: list[dict], *, live=Non
 
             saved = demo_cache.cached_answer(data, data.student_email, message, prompts.active_version())
             if saved is not None:
+                warn_operator(reason)  # the student gets a saved answer; the presenter still learns why
                 return saved
-        return unavailable_reply(data.first_name)
+        return unavailable_reply(data.first_name, reason)
 
