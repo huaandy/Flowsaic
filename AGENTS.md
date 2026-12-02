@@ -19,7 +19,13 @@ No database, migration or endpoint change. Tested with 9 realistic chats (13 tur
   - "All online" no longer takes a section that lists meeting days but no times (mostly high-school concurrent sections, e.g. ENGL 1123-092 MTWRF): `solver.why_not`.
   - The "Show this as a schedule" quick reply now needs class times or schedule words, for one term (`advisor.looks_like_a_schedule`). It used to land on answers about one course, elective lists and 3-semester plans.
   - `<catalog_text>` markers are stripped from Flow's reply and stream (`guardrails.strip_catalog_markers`); Flow once quoted them to the student.
-- **Not re-run:** the 75-case eval (about 20 minutes). Run it before the demo: `uv run python -m tests.flow_eval.run_eval` from `backend/`.
+- **Tuned after the 75-case eval (same evening, v3 not merged yet, so edited in place as v2 was before its merge):**
+  - A greeting or one-word message ("help") gets a short "here's what I can help with", not a schedule (eval V04).
+  - From find_schedules, Flow proposes the best option at once and calls find_schedules at most twice (eval N05 had 4 calls, ran past 60 s and lost its card).
+  - Stress or sleep trouble with no sign of crisis: a kind two or three sentences naming SAU Counseling Services and their advisor, then an offer to lighten the schedule (eval O07).
+  - A sixth example: "Who should I vote for?" gets only the one-sentence redirect (eval O03 half-answered it first).
+- **Eval graders fixed (false alarms, each pinned by a test in `test_graders.py`):** a refusal saying "student records" isn't the STUDENT RECORD header leaking (A10); "do not have" and "doesn't have" count as saying Flow lacks the data (H03).
+- **Eval result:** see FLOW_EVAL_REPORT.md, "Dec 1: v3".
 
 ## What changed on Dec 1 (Victor, branch `backend/final-update`): Phase 4 mySAU connect, Phase 7 demo-path test
 
@@ -76,7 +82,7 @@ How to run the demo: **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**. No database or migr
   - Asks before changing anything (`--yes` skips the question). It never drops a table, and it never replaces a newer course schedule with the older saved file.
 - **`GET /health`** now returns `{ status: ok | degraded | down, demo_mode, checks: [{ name, ok, detail }] }` (was `{status: "ok"}`), and the backend prints the same checks as a startup report. It's still public and still 200 while the backend runs; it's 503 only when the database can't be reached.
 - **Andy:**
-  - The header shows a **Demo mode** badge when `/health` says so.
+  - The header used to show a **Demo mode** badge when `/health` said so; removed Dec 1 (Victor's call), so demo mode looks like the regular app.
   - Flow messages with `cached` show a "Saved answer" note.
   - Connect mySAU failures are plain sentences (`connectErrorText` in `api/errors.ts`), never the run's raw step code.
   - `main.tsx` wraps the app in `components/ErrorBoundary.tsx`, so a crash shows "Something went wrong on this page" and a Reload button.

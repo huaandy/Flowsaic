@@ -318,3 +318,5 @@ Found and fixed:
 - **`<catalog_text>` markers shown to the student** (seen in the v3 run). Stripped in code, stream included.
 
 Still seen: one v3 run of the Walmart chat listed the schedule in text with no card (it now gets the "Show this as a schedule" button); in the low-thinking v2 run the 3-semester plan hit Flow's "can't reach my tools" reply, most likely Gemini pushing back on nine chats at once. The 75-case eval was not re-run in the 30 minutes.
+
+**The 75-case eval on v3 (same evening):** first run 70/75 (93%); after tuning v3 and fixing two grader false alarms, 73/75 (97%) with 0 critical failures and a median of 6.0 s per reply; the final run 72/75 (96%), whose one critical failure (A06) was a Gemini timeout before Flow answered. Details in FLOW_EVAL_REPORT.md, "Dec 1: v3".
