@@ -1260,3 +1260,8 @@ html[data-theme="dark"] .flow-cached-note{background:#26324a;color:#c8d3e6}
 html[data-theme="dark"] .connect-dialog{background:var(--surface);color:var(--text)}
 html[data-theme="dark"] .connect-result.ok{background:#1d3b30;color:#9fe3c4}
 html[data-theme="dark"] .connect-result.failed{background:#3a2326;color:#ffb3a6}
+
+/* SAU logo in the header, shown only once the student has connected mySAU (Dec 1). Hidden on
+   phones with the breadcrumb, where the header has no room. */
+.sau-logo{height:34px;width:auto;margin-left:auto;flex:none;object-fit:contain}
+@media(max-width:720px){.sau-logo{display:none}}

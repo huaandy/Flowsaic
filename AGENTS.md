@@ -83,6 +83,7 @@ How to run the demo: **[DEMO_RUNBOOK.md](DEMO_RUNBOOK.md)**. No database or migr
 - **`GET /health`** now returns `{ status: ok | degraded | down, demo_mode, checks: [{ name, ok, detail }] }` (was `{status: "ok"}`), and the backend prints the same checks as a startup report. It's still public and still 200 while the backend runs; it's 503 only when the database can't be reached.
 - **Andy:**
   - The header used to show a **Demo mode** badge when `/health` said so; removed Dec 1 (Victor's call), so demo mode looks like the regular app.
+- **Andy (front end, Dec 1, Victor's call):** the header shows the SAU logo (`public/assets/sau-logo.webp`, `.sau-logo`) between the page title and the search, only when `/me` says `connected_mysau` (the student has a mySAU audit loaded). Hidden on phones. Demo users 1-3 never connect, so they don't show it.
   - Flow messages with `cached` show a "Saved answer" note.
   - Connect mySAU failures are plain sentences (`connectErrorText` in `api/errors.ts`), never the run's raw step code.
   - `main.tsx` wraps the app in `components/ErrorBoundary.tsx`, so a crash shows "Something went wrong on this page" and a Reload button.
