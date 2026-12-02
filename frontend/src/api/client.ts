@@ -129,7 +129,8 @@ export const api = {
   progress: () => get<ApiProgress>('/me/progress'),
   completedCourses: () => get<ApiCompletedCourse[]>('/me/completed-courses'),
   // demo_mode true: nothing started (DEMO_MODE uses the data saved on this laptop; no browser, no sign-in).
-  connectMysau: () => post<{ runs: ApiRun[]; demo_mode?: boolean }>('/me/connect-mysau', { fetch: ['sections', 'audit'] }),
+  // task_id: its live steps stream from GET /me/connect-mysau/events/{task_id} (Phase 4).
+  connectMysau: () => post<{ runs: ApiRun[]; demo_mode?: boolean; task_id?: string | null }>('/me/connect-mysau', { fetch: ['sections', 'audit'] }),
   refreshRun: (id: Uuid) => get<ApiRefreshRun>(`/data/refresh/${id}`),
   health: () => get<ApiHealth>('/health'),
 

@@ -13,6 +13,7 @@ For whoever runs the demo laptop. Everything here works without SAU's website, D
    - User 4 holds a real person's audit and name after a live connect. Reset with user 4 emptied before the demo, from `backend/`: `uv run python ..\scripts\reset_demo.py --clear-returning`.
 4. While online, check the saved Flow answers are current. After any change to Flow's prompt or the demo data, run from `backend/`: `uv run python ..\scripts\record_flow_cache.py` (about 2 minutes, a few cents).
 5. Run **`test.cmd`**. It must end with "All tests passed."
+   Also run `npm run test:e2e:demo` in `frontend/`: it walks the whole demo path in demo mode on its own ports and cleans up after itself.
 6. Do the whole demo path below once, start to finish.
 
 ## Starting on the day
@@ -37,7 +38,7 @@ The window prints a startup check. Every line should be `[ OK ]`:
 
 - A `[WARN]` line still lets you demo. A `[FAIL]` line doesn't: it says what to do, and README.md's Troubleshooting has the details.
 - The same check is at http://127.0.0.1:8000/health at any time.
-- The website shows an orange **Demo mode** badge in the header.
+- The website looks the same as the regular app (no Demo mode badge). To check demo mode is on, look for the `DEMO MODE` line in the startup check, or `"demo_mode": true` at /health.
 
 **What demo mode changes:**
 - No requests to SAU at startup.
@@ -68,7 +69,7 @@ Sign in as **1** (Andy Hua, Computer Science junior; any password). The record i
 | 9 | Reload the page, open Create Schedule's saved schedules | It's still there |
 | 10 | **Submit for approval** | Downloads a PDF for an academic advisor. Flowsaic doesn't submit or approve anything; the student and their advisor decide |
 
-**Timing:** Flow takes about 10–35 seconds a reply, and its status lines show what it's doing the whole time. "Still working, this one's a big plan…" after 20 seconds is normal. **Stop** (or Escape) cancels a reply and keeps what had arrived.
+**Timing:** Flow takes about 10–35 seconds a reply, and its status lines show what it's doing the whole time. A long plan can take up to a minute or more; the status lines keep showing what it's doing. **Stop** (or Escape) cancels a reply and keeps what had arrived.
 
 **Optional extras:**
 - Sign in as **2** (Aaron, freshman: a work shift blocks morning classes) or **3** (Victor, senior: only 4 courses left, so Auto-generate can't reach 12 credits).

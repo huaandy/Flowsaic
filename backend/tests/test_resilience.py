@@ -140,3 +140,50 @@ def test_advisor_module_has_no_bare_api_error_catch():
     source = advisor.__file__
     with open(source, encoding="utf-8") as handle:
         assert "except errors.APIError" not in handle.read()
+
+
+# --- why Gemini failed (Nov 30: running out of prepaid credits looked like a generic outage) ------------
+
+@pytest.mark.parametrize(("error", "reason"), [
+    (errors.ClientError(402, {"error": {"code": 402, "status": "RESOURCE_EXHAUSTED",
+                                        "message": "Your prepayment credits are depleted."}}), "out_of_credits"),
+    (errors.ClientError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "API key not valid."}}), "bad_key"),
+    (errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Too many requests."}}), "rate_limited"),
+    (errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "Quota exceeded."}}), "quota"),
+    (errors.ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE", "message": "overloaded"}}), "server_error"),
+    (httpx2.ReadTimeout("slow"), "timeout"),
+    (httpx2.ConnectError("no route"), "network"),
+    (ValueError("something else"), "other"),
+], ids=lambda v: v if isinstance(v, str) else type(v).__name__)
+def test_each_gemini_failure_gets_a_reason_and_an_action(error, reason):
+    assert embeddings.gemini_failure_reason(error) == reason
+    assert embeddings.FAILURE_HELP[reason]
+
+
+def test_flow_says_why_in_the_log_and_console_but_not_to_the_student(monkeypatch, caplog):
+    out_of_credits = errors.ClientError(402, {"error": {"code": 402, "status": "RESOURCE_EXHAUSTED",
+                                                        "message": "Your prepayment credits are depleted."}})
+    data = make_data()
+    monkeypatch.setattr(advisor, "get_settings", lambda: type("S", (), {"gemini_model": "m", "demo_mode": False})())
+    monkeypatch.setattr(advisor, "get_client", lambda: Raising(out_of_credits))
+    monkeypatch.setattr(advisor, "load_advisor_data", lambda sid, client: data)
+    logged = []
+    monkeypatch.setattr(advisor.guardrails, "log_event", lambda kind, **fields: logged.append(fields))
+    advisor._last_console_warning.clear()
+    result = advisor.advise(None, "hi", [])
+    assert result["degraded"] is True and result["reply"] == advisor.DOWN_REPLY_LATER  # no "in a minute"
+    assert "credit" not in result["reply"].lower()  # students never hear about billing
+    assert {"rule": "gemini_unavailable", "reason": "out_of_credits"}.items() <= logged[-1].items()
+    assert "out_of_credits" in caplog.text and "ai.studio/projects" in caplog.text
+
+
+def test_the_console_warning_is_not_repeated_every_message(caplog):
+    advisor._last_console_warning.clear()
+    for _ in range(3):
+        advisor.warn_operator("network")
+    assert caplog.text.count("Flow can't reach Gemini (network)") == 1
+
+
+def test_a_passing_outage_still_says_in_a_minute():
+    advisor._last_console_warning.clear()
+    assert advisor.unavailable_reply("Alex", "server_error")["reply"] == advisor.DOWN_REPLY

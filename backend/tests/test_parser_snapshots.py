@@ -1,18 +1,24 @@
 """Parser tests on saved snapshots (Phase 4, the part that works offline): the degree-map pages saved
-in data/raw/degree_maps/ and the committed course schedule file, plus malformed rows, missing
-prerequisites and duplicate course/section rows. No network, no database. Demo mode (Phase 5)
-loads the same files, so these pin what the demo shows."""
+in data/raw/degree_maps/, three real catalog course pages in tests/fixtures/catalog_pages/, and the
+committed course schedule file, plus malformed rows, missing prerequisites and duplicate
+course/section rows. No network, no database. Demo mode (Phase 5) loads the same files, so these
+pin what the demo shows."""
 
+import csv
 from pathlib import Path
 
 import pytest
 
-from app.catalog.course_build import parse_prereq_text
+from app.catalog.course_build import build_row, parse_prereq_text
+from app.catalog.course_pages import parse_course_page
 from app.catalog.degree_maps import catalog_names, parse_program_page
 from app.mysau.sections_import import parse_export, read_export
 
 REPO = Path(__file__).resolve().parents[2]
 PAGES = REPO / "data" / "raw" / "degree_maps"
+# Public catalog.saumag.edu course pages, saved Dec 1, 2026 (one request each, at robots.txt's delay).
+COURSE_PAGES = Path(__file__).resolve().parent / "fixtures" / "catalog_pages"
+COURSE_INFO = REPO / "data" / "course_info.csv"
 SAVED_SECTIONS = REPO / "data" / "sections_spring_2027.csv"
 HEADER = ("course_section,title,term,department,start_time,end_time,days,campus,building,room,"
           "instructor,level,credits,enrolled,capacity,concurrent\n")
@@ -39,6 +45,28 @@ def test_saved_degree_map_pages_still_parse(slug, prefix):
 def test_a_page_without_its_catalog_link_is_skipped_not_guessed():
     result = parse_program_page("<html><body><h1>Some program</h1><p>No degree plan link.</p></body></html>", "x")
     assert result.programs == [] and result.skipped == "no catalog Degree Plan link"
+
+
+# --- catalog course pages: real HTML, as the crawler gets it ---------------------------------------------
+# A simple prereq, a lecture/lab-pair prereq with a corequisite and a permission clause, and no prereq.
+# What the parser reads from each must be what data/course_info.csv (the loaded data) says.
+
+@pytest.mark.parametrize("name", ["csci_3103", "biol_2061", "art_1013"])
+def test_saved_catalog_course_pages_parse_to_the_loaded_rows(name):
+    title, body = parse_course_page((COURSE_PAGES / f"{name}.html").read_text(encoding="utf-8"))
+    row = build_row(title, body)
+    with COURSE_INFO.open(encoding="utf-8", newline="") as f:
+        loaded = next(r for r in csv.DictReader(f) if r["code"] == row["code"])
+    for field in ("title", "description", "prereqs", "other_requirements", "coreqs", "needs_review"):
+        assert row[field] == loaded[field], field
+    assert "Back to Top" not in body and "<" not in body  # the page footer and markup stay out
+
+
+def test_the_lecture_lab_page_keeps_its_pairs_and_corequisite():
+    title, body = parse_course_page((COURSE_PAGES / "biol_2061.html").read_text(encoding="utf-8"))
+    row = build_row(title, body)
+    assert row["prereqs"] == "CHEM 1013+CHEM 1011|CHEM 1023+CHEM 1021;BIOL 1043+BIOL 1041|BIOL 1203+BIOL 1201"
+    assert row["coreqs"] == "BIOL 2063" and "permission" in row["other_requirements"]
 
 
 # --- the saved course schedule (the demo's data) --------------------------------------------------------

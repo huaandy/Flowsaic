@@ -71,6 +71,10 @@ def why_not(section: SectionInfo, c: Constraints) -> str | None:
     if c.avoid_instructors and _instructor_matches(section.instructor, c.avoid_instructors):
         return "instructor to avoid"
     if not section.meets:
+        if c.online_only and section.days:
+            # Days but no times (mostly high-school concurrent sections) isn't online: tested Dec 1,
+            # "all online" put ENGL 1123-092 (MTWRF, no times) on the card and called it online.
+            return "meets in person (times not listed)"
         return None if c.allow_online else "online or TBA"
     if c.online_only:
         return "meets in person"

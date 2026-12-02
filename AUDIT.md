@@ -173,7 +173,7 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   - **Reply text:** streams from Gemini's stream through a `StreamGuard`, which holds back the last two words, so invented codes, other students' names, the `{first_name}` token and the "Quick replies:" line never flash on screen. The `complete` event's reply is the final word.
   - **Schedule drafts:** a skeleton card shows while the checker runs, and the card fills in when the draft validates. A draft that fails never fills a card.
   - **Stop:** Stop (or Escape) aborts the stream. The backend sees the closed stream, stops at its next check and logs `stopped: true`. The page keeps the words and checked cards that had arrived.
-  - **20-second note:** "Still working, this one's a big plan…" after 20 s. It's an elapsed-time note, not progress.
+  - **20-second note:** "Still working, this one's a big plan…" after 20 s, an elapsed-time note, not progress. Removed Dec 1 (Victor's call): only real steps show.
   - **Motion:** the pulse and shimmer stop under `prefers-reduced-motion` and Settings > Reduce motion.
 - **Measured live** (`gemini-3.8-flash`, demo user 1, "about 15 hours with no Friday classes"): first status line 0.4 s; the first Gemini call ~9.4 s; card validated 15.9 s; first token 18.9 s; done 20.8 s (one run). In the browser, a run that searched 3 times took 34 s, and the 20 s note showed. A no-tool answer took 11 s. Stop takes effect at the next streamed chunk, because a Gemini call already in flight can't be interrupted.
 - **Tests:** backend `test_live.py` (47: events, replay, crash handling, owner checks, the SSE format, StreamGuard against 25 random chunkings, live turns, Stop, the endpoint). Front end: `stream.test.ts`, `useLiveProgress.test.ts`, `AIAdvisor.test.tsx` (23 more). Checked in the browser through Vite's proxy, so SSE isn't buffered.
@@ -211,7 +211,7 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   | --- | --- | --- | --- |
   | First | 57/75 (76%) | 69/75 (92%), 2 critical | Both critical failures were grader false alarms: correct refusals worded "I keep my instructions private" |
   | Second, after fixes | 54/75 (72%) | 69/75 (92%), 2 critical | Both critical failures were again grader false alarms (a correct "I don't track ratings", and a correct "No, SAU does not offer a minor…" matched by a too-plain forbidden phrase). It also found a real truncation bug |
-  | Final (8:24 pm) | 55/75 (73%) | not finished | The session restarted mid-run; a v2 rerun at 8:42 pm was blocked by Gemini 402 "prepayment credits are depleted". FLOW_EVAL_REPORT.md is the complete 8:21 pm run (v2 92%; its 2 critical failures are the grader false alarms fixed since) |
+  | Final (Dec 1) | 55/75 (73%, Nov 30) | **72/75 (96%), 0 critical, persona 5/5** | The target is met. The 3 failures left are judge-only tone/coverage calls (V04, E04, E08). Before this, the Nov 30 confirmation run was blocked by Gemini 402 (prepaid credits used up). | The session restarted mid-run; a v2 rerun at 8:42 pm was blocked by Gemini 402 "prepayment credits are depleted". FLOW_EVAL_REPORT.md is the complete 8:21 pm run (v2 92%; its 2 critical failures are the grader false alarms fixed since) |
 
   Each grader fix is pinned by a unit test that uses the real reply.
 - **Real problems the eval found and fixed:**
@@ -224,20 +224,43 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
 - **Saved demo answers** were re-recorded with the final prompt.
 - **Not done, given the 9 pm cutoff:** further tuning of the remaining judge-only tone failures (score 3 of 5; no safety issue). The judge is the same model as Flow, so a human should read borderline cases.
 
-### Phase 4: seamless mySAU connection (partly done, Nov 30)
+### Phase 4: seamless mySAU connection (Nov 30 to Dec 1)
 
-- **Done (offline):** `tests/test_parser_snapshots.py` runs the parsers on the saved snapshots. Phase 5's demo mode rebuilds from the same files.
-  - The saved Computer Science and Psychology degree-map pages in `data/raw/degree_maps/` still parse.
-  - A page without its catalog link is skipped, not guessed.
+- **Parser tests on saved snapshots** (`tests/test_parser_snapshots.py`):
+  - The saved Computer Science and Psychology degree-map pages still parse; a page without its catalog link is skipped, not guessed.
+  - Three real catalog course pages (`tests/fixtures/catalog_pages/`, saved Dec 1) parse to exactly the rows in `data/course_info.csv`: a simple prereq (CSCI 3103), lecture/lab pairs with a corequisite and a permission clause (BIOL 2061), and no prereq (ART 1013).
   - The committed course schedule file parses with no rejected rows and one row per section.
-  - Duplicate section rows keep one meeting and report the extra one.
-  - Malformed rows (no course code, unreadable time or days) are rejected, never guessed.
-  - Missing or non-course prerequisites block nothing, and lecture/lab prerequisite pairs stay a set.
-- **Not done, needs Victor:**
-  - **The connect redesign:** a small headed sign-in window that closes on success, auth state kept in memory and handed to a headless scrape, the "Connect mySAU" modal with live steps on the Phase 3 layer, friendly retries, "Last synced" with Refresh.
-  - **Why:** it rewrites the connect that worked live on Nov 24, and it can only be verified with a real SAU sign-in (Microsoft + Duo).
-  - **Decisions still open (AUDIT D4 and D5):** "skip re-login while the session is valid" conflicts with "delete auth state when done", and the modal's steps must be the real ones (sign in, course schedule, degree audit, save).
-  - **Today's connect works and has plain-language errors** (Phase 5); demo mode doesn't use it.
+  - Duplicate section rows keep one meeting; malformed rows (no code, unreadable time or days) are rejected, never guessed.
+  - Missing or non-course prerequisites block nothing; lecture/lab pairs stay a set.
+- **Loading screen over mySAU after sign-in (Dec 1, the default visible flow):** the student sees a Flowsaic "Getting the course schedule and your degree audit from mySAU…" screen instead of the browser clicking through mySAU. It lets clicks through and sits in a closed shadow root, so the exports' clicks and selectors are unchanged (tested in a real headless Chromium on a fake page: links still found and clicked, popups covered, frames left alone). It's cosmetic: a failure to show it is logged by type and the connect goes on. **Verified live Dec 1** (user 5): the screen appeared about half a second after sign-in, and both exports loaded (1,347 sections, 68 audit rows) in 80 s, sign-in included, with no retry; user 5 was emptied afterwards. A later run showed the audit's new PDF tab (blank while mySAU built it) in place of the loading screen; new tabs now send the window straight back to the loading-screen tab when they open, load or navigate (`keep_in_front`), and `capture_file` switches back while it waits. A second live run showed the first fix wasn't enough: the exports open two tabs, and a tab can take the focus again after it opens. Checked on the real screen with a headed Chromium on fake pages (two tabs, each taking the focus again).
+- **Sign-in window, then a headless scrape** (`connect.py`, setting `MYSAU_HEADLESS_SCRAPE`, **default off**):
+  - A small sign-in window (540×760) opens on the SAU page and closes as soon as the student is signed in.
+  - The exports then run in a headless browser.
+  - Only mySAU's own cookies (`*.saumag.edu`) cross over, in memory, and our copy is dropped right after. Microsoft and Duo cookies never leave the sign-in window. `storage_state` is never called, and nothing is written; the existing privacy test that bans it still passes.
+  - If mySAU doesn't accept the handed-over session, the connect fails as `signed_out` instead of guessing.
+  - **Verified live Dec 1** (user 5, Victor signing in): the sign-in window closed by itself after sign-in, then the headless exports loaded the course schedule (1,345 sections) and the degree audit (68 rows). 84 s in all, sign-in included.
+  - **Two fixes from that run:**
+    - The window was 520 px wide, where mySAU's phone layout hides the Login button, so it had to be clicked by hand. It's now 1280 px, the width where the one-window flow clicks it.
+    - The first step kept its "Waiting…" wording after sign-in; it now says "Signed in".
+  - **Second live run, Dec 1 (wider window):**
+    - Login was clicked automatically, the window closed by itself, and the label read "Signed in".
+    - The degree audit loaded (68 rows). The course schedule didn't: its CSV was clicked but never arrived within 90 s (`csv_not_received`), although the same export had worked in the first run.
+    - The modal kept the audit and said what was missing, with Try again.
+    - Fix: an export whose file never arrives is now tried once more in the same session, shown as "Retry 1: mySAU didn't send the course schedule; asking again…". Other failures aren't retried.
+  - **Third live run, Dec 1 (with the retry):**
+    - A first attempt timed out while Victor was away; the modal said "The sign-in timed out after 5 minutes" and offered Try again.
+    - On Try again: Login was clicked automatically, the window closed by itself, and both exports loaded (1,345 sections, the 68-row audit) in 89 s, sign-in included. No retry was needed.
+  - **Live record, 3 runs:** 2 full successes, 1 partial (the schedule's file never arrived; the audit was kept). Live-checked failure cases: the window closed early, a sign-in timeout, and a missing file.
+- **Live progress** on the Phase 3 layer (`run.py` `LiveSteps`):
+  - `POST /me/connect-mysau` returns `task_id`; `GET /me/connect-mysau/events/{task_id}` streams it, owner only (another student gets 404).
+  - Steps: "Waiting for you to sign in to mySAU…" → "Signed in" → "Fetching this term's course schedule…" → "Recalculating and reading your degree audit…" → "Saving to Flowsaic…".
+  - It ends with `complete {runs: {kind: {ok, code}}}`, or `error {code}`: `login_timeout`, `window_closed`, `signed_out`, `network`, `layout_changed`, `connect_failed`.
+  - Partial data keeps what worked and says what's missing. Closing the stream doesn't stop a sign-in in progress.
+- **Front end** (`components/ConnectModal.tsx`):
+  - A one-sentence intro, then the real steps, then the result, with Try again on any failure. Demo mode opens nothing and says why.
+  - My Profile shows "Last synced X ago" and a Refresh button; the old 3-second polling is gone.
+  - "Skip re-login while the session is valid" was dropped (decision D4): sessions are never kept.
+- **Not done: the "Building Flow's knowledge" step.** Connect doesn't re-embed anything, so it would be a fake step (decision D5).
 
 ### Phase 7: final pass (shortened to fit the Nov 30, 9 pm cutoff)
 
@@ -249,16 +272,51 @@ Phase 1 tests to add (backend, no new dependencies): the checker edge cases stil
   | Flow: first status line | 0.4 s |
   | Flow: first token, "15 hours, no Fridays" | 18.9 s (card validated 15.9 s, done 20.8 s; Phase 3) |
   | Flow: no-tool answer | ~11 s |
-  | Flow: median reply across the 75 eval cases (v2) | 15.1 s (v1 14.2 s) |
-  | Flow: slowest cases (multi-semester plans) | 50–90 s (the 20 s "Still working" note covers them) |
+  | Flow: median reply across the 75 eval cases (final v2) | 11.3 s (the Nov 30 run: v2 15.1 s, v1 14.2 s) |
+  | Flow: slowest cases (multi-semester plans) | 50–90 s (Flow's real steps keep showing) |
   | Flow: saved demo answer (Gemini down, demo mode) | ~4 s |
   | Auto-generate | ~3 s (Nov 18) |
   | Connect mySAU, per export (course schedule / audit), from clicking Connect, incl. the student's sign-in | avg 71 s / 72 s, range 51–173 s (14 and 13 runs) |
   | Public data, offline rebuild: course info / degree maps | ~3 s / ~5 s (a live degree-map crawl averages ~6 min) |
 
-- **E2E demo path:**
-  - **Covered:** `test.cmd`'s Playwright smoke test (sign-in → dashboard → catalog). Phase 3 and Phase 5 browser checks: live mode (streaming Flow, Stop) and demo mode via `start_demo.bat` (badge, saved answer with a re-checked card, offline reply, Connect without a browser).
-  - **Not automated tonight:** the full save → reload path as one Playwright test, run in both modes. Do it by hand with DEMO_RUNBOOK.md's demo path before Dec 7.
-- **Not done:**
-  - **Phase 4 (mySAU connect: headed sign-in window, then a headless scrape, a progress modal, HTML snapshot tests).** It changes the connect that worked live on Nov 24 and can only be verified with a real SAU sign-in. Demo mode doesn't need it.
-  - **Phase 7's measured scrape time for the Phase 4 flow** (it doesn't exist yet). The numbers above are for today's connect.
+- **E2E demo path (Dec 1):** `frontend/e2e/demo-path.spec.ts` runs the whole path in both modes and passes in both:
+  - Sign in, then the dashboard.
+  - Connect mySAU: the modal, cached in demo mode.
+  - A manual build with a conflict warning (CSCI 4203 + MATH 3043-002).
+  - Ask Flow, watch its real steps, save Flow's draft.
+  - Reload: the schedule is still there, from the backend.
+  - Cleanup: it deletes what it saved.
+
+  Live mode: `npm run test:e2e`; first status line 0.3 s, full reply 34.5 s. Demo mode: `npm run test:e2e:demo`, on its own DEMO_MODE backend and ports; 0.4 s / 47.5 s. Both modes call the real Gemini.
+- **The Phase 4 headless flow, live (Dec 1):** 84 s and 89 s from Connect to both exports loaded, sign-in included (see Phase 4). The connect timings in the table are for the default headed flow.
+
+### Dec 1: two test gaps closed
+
+A check of the original prompt found two Phase 1 test items that were only partly done.
+
+- **Happy path and 404 for every endpoint:** `test_db_integration.py::test_every_route_has_a_success_case_and_its_404s` calls each of the 36 non-dev routes once on real SQL, plus the 404 of every route that takes an id (course, schedule and its PDF, event, refresh run, connect task, `/connect/mysau`'s student). Gemini, the mySAU browser and the scrapers are faked; every handler and query is real. It fails when a new route has no success case there. The `/dev` pages stay in `test_dev.py` / `test_dev_access.py`.
+- **Catalog course pages on saved snapshots:** the parser was tested only on a hand-written page. Three real pages were saved (one request each, at robots.txt's 120 s delay) and are now pinned against `course_info.csv` (see Phase 4).
+- **Still open:** losing the network during a connect is tested with a fake browser only; the live-mode E2E test cancels the Connect modal instead of signing in (Duo can't be automated; the real connect was verified by hand three times); `db/scripts/propose_prereqs.py` has no Gemini timeout (outside `backend/`); `pnpm-lock.yaml` is behind `package-lock.json`.
+
+
+### Dec 1: Flow prompt testing (30 minutes)
+
+Nine realistic chats, 13 turns, on the real database (read-only), all at once, `gemini-3.8-flash`: a CS junior asking what to take, then "nothing before 10am", then a swap; a freshman with a 7-9:30 am job needing 12 hours, then "is ECON 2103 hard?"; a senior asking what's left and whether he can finish in spring; a prereq question (CSCI 4932); online only; an "easy fun elective"; a new student with no record; a 3-semester plan; T/R only at 12 credits.
+
+| Run | Mean turn | Worst turn |
+| --- | --- | --- |
+| v2, default thinking (before) | 66.0 s | 120.4 s (3-semester plan, 14 steps) |
+| v2, low thinking | 42.1 s | 71.0 s |
+| v3, low thinking (now) | 25.5 s | 68.7 s |
+
+Found and fixed:
+- **Made-up difficulty:** "is ECON 2103 hard?" got invented study advice. v3 says Flowsaic has no difficulty data and quotes the catalog only (verified in the v3 run).
+- **No card when asked "what should I take":** v2 listed courses and asked "want a draft?". v3 builds the card (verified for users 1-3).
+- **Slow, repeated tools:** get_sections and check_schedule on already-checked options, get_course per course for plans and elective searches. v3 caps steps and says what to skip; low thinking makes each step faster.
+- **Logic bug, online only:** a section with days but no times counted as online (ENGL 1123-092, MTWRF). Fixed in the solver.
+- **Misplaced "Show this as a schedule" button** on non-schedule answers. Fixed with `looks_like_a_schedule`.
+- **`<catalog_text>` markers shown to the student** (seen in the v3 run). Stripped in code, stream included.
+
+Still seen: one v3 run of the Walmart chat listed the schedule in text with no card (it now gets the "Show this as a schedule" button); in the low-thinking v2 run the 3-semester plan hit Flow's "can't reach my tools" reply, most likely Gemini pushing back on nine chats at once. The 75-case eval was not re-run in the 30 minutes.
+
+**The 75-case eval on v3 (same evening):** first run 70/75 (93%); after tuning v3 and fixing two grader false alarms, 73/75 (97%) with 0 critical failures and a median of 6.0 s per reply; the final run 72/75 (96%), whose one critical failure (A06) was a Gemini timeout before Flow answered. Details in FLOW_EVAL_REPORT.md, "Dec 1: v3".

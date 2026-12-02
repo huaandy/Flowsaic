@@ -51,6 +51,44 @@ def _transport_errors() -> tuple[type[BaseException], ...]:
 # Everything a Gemini call can raise when Gemini is down, slow, rate-limited or unreachable.
 GEMINI_ERRORS: tuple[type[BaseException], ...] = (errors.APIError, *_transport_errors())
 
+# Why a Gemini call failed, and what whoever runs the laptop should do about it. Without this,
+# running out of prepaid credits (402, Nov 30) looked like a generic outage in every log.
+FAILURE_HELP = {
+    "out_of_credits": "Gemini's prepaid credits are used up. Add credits at https://ai.studio/projects "
+                      "(in the project this API key belongs to); Flow works again on the next message.",
+    "no_key": "There's no GEMINI_API_KEY in .env. Add it (setup.cmd checks), then restart.",
+    "bad_key": "Gemini refused the API key. Check GEMINI_API_KEY in .env, then restart.",
+    "quota": "This key's Gemini quota is used up for now. Check the limits in AI Studio.",
+    "rate_limited": "Gemini is rate-limiting this key (too many requests at once). It clears within a minute.",
+    "server_error": "Gemini had a server error. It usually clears within a minute.",
+    "timeout": "Gemini didn't answer within 30 seconds. Check the Wi-Fi; try again.",
+    "network": "Can't connect to Gemini. Check the Wi-Fi.",
+    "other": "Gemini returned an error. Try again; if it keeps happening, check AI Studio.",
+}
+# Reasons that waiting a minute won't fix: someone has to act first.
+NEEDS_ACTION = {"out_of_credits", "no_key", "bad_key", "quota"}
+
+
+def gemini_failure_reason(error: BaseException) -> str:
+    """One of FAILURE_HELP's keys for a Gemini failure. Reads only the status code and Google's
+    own message, never anything about the student."""
+    if isinstance(error, errors.APIError):
+        message = str(error.message or "").lower()
+        if error.code == 402 or "prepayment" in message or "credits" in message or "billing" in message:
+            return "out_of_credits"
+        if error.code in (401, 403) or "api key" in message:
+            return "bad_key"
+        if error.code == 429:
+            return "quota" if is_daily_quota(error) or "quota" in message else "rate_limited"
+        if error.code and error.code >= 500:
+            return "server_error"
+        return "other"
+    if isinstance(error, TimeoutError) or "timeout" in type(error).__name__.lower():
+        return "timeout"
+    if isinstance(error, GEMINI_ERRORS):
+        return "network"
+    return "other"
+
 
 def chunk_content(code: str, title: str, description: str) -> str:
     """The chunk stored in doc_chunks.content: 'CSCI 3103 Data Structures: <description>'."""

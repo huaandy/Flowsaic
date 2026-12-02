@@ -16,7 +16,7 @@ from pathlib import Path
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 VERSION_RE = re.compile(r"^v\d+$")
 HEADER_RE = re.compile(r"\A\s*<!--.*?-->\s*", re.S)  # the maintainers' note at the top of each file
-DEFAULT_VERSION = "v2"
+DEFAULT_VERSION = "v3"
 
 
 class PromptNotFound(LookupError):

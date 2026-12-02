@@ -137,6 +137,14 @@ def start(task: LiveTask, work: Callable[[LiveTask], None]) -> LiveTask:
     return task
 
 
+def register(task: LiveTask) -> LiveTask:
+    """Make a task findable by its owner when its work runs in a thread of its own (Connect mySAU)."""
+    with _tasks_lock:
+        _forget_old()
+        _tasks[task.id] = task
+    return task
+
+
 def find(task_id: str, owner) -> LiveTask | None:
     """A task by id, only for its owner (anyone else gets None, like a missing one)."""
     with _tasks_lock:
@@ -158,15 +166,18 @@ def sse_format(event: dict) -> str:
     return f"id: {event['seq']}\nevent: {event['type']}\ndata: {json.dumps(payload, default=str)}\n\n"
 
 
-async def _event_stream(request: Request, task: LiveTask, since: int):
-    """Yield the task's events as SSE until it finishes or the listener disconnects."""
+async def _event_stream(request: Request, task: LiveTask, since: int, cancel_on_close: bool = True):
+    """Yield the task's events as SSE until it finishes or the listener disconnects. With
+    cancel_on_close, a listener leaving stops the work (Flow's Stop); without it the work goes on
+    (Connect mySAU: the student may still be signing in when the modal closes)."""
     seq, quiet = since, 0.0
     try:
         while True:
             # Wait in a worker thread, at most 1 s at a time, so a disconnect is noticed quickly.
             events = await anyio.to_thread.run_sync(task.events_after, seq, 1.0, abandon_on_cancel=True)
             if await request.is_disconnected():
-                task.cancel()
+                if cancel_on_close:
+                    task.cancel()
                 return
             if not events:
                 if task.cancelled:
@@ -183,14 +194,14 @@ async def _event_stream(request: Request, task: LiveTask, since: int):
             if events[-1]["type"] in FINAL_TYPES:
                 return
     finally:
-        if not task.finished:
+        if cancel_on_close and not task.finished:
             task.cancel()  # the response ended early (Stop, closed tab): stop the work
 
 
-def sse_response(request: Request, task: LiveTask, since: int = 0) -> StreamingResponse:
+def sse_response(request: Request, task: LiveTask, since: int = 0, cancel_on_close: bool = True) -> StreamingResponse:
     """The task's events as a text/event-stream response (replayed from `since`)."""
     return StreamingResponse(
-        _event_stream(request, task, since), media_type="text/event-stream",
+        _event_stream(request, task, since, cancel_on_close), media_type="text/event-stream",
         # No caching or proxy buffering: each event must reach the page as it happens.
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
     )

@@ -169,6 +169,12 @@ CATALOG_OPEN, CATALOG_CLOSE = "<catalog_text>", "</catalog_text>"
 _DELIMITER_RE = re.compile(r"</?\s*catalog_text\s*>", re.I)
 
 
+def strip_catalog_markers(text: str) -> str:
+    """Flow sometimes quotes catalog text with its <catalog_text> markers (seen Dec 1); the student
+    should see the words only."""
+    return _DELIMITER_RE.sub("", text)
+
+
 def catalog_data(text: str | None) -> str | None:
     """Wrap scraped catalog/degree text in delimiters the prompt tells Gemini to treat as data.
     Delimiters inside the text are removed first, so it can't close the block early."""
@@ -339,4 +345,4 @@ class StreamGuard:
             return ""
         self.released += cut
         self.shown_raw += segment
-        return segment.replace(NAME_TOKEN, self.first_name)
+        return strip_catalog_markers(segment).replace(NAME_TOKEN, self.first_name)

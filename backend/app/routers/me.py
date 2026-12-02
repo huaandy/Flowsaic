@@ -11,13 +11,14 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app import progress
 from app.auth import ApiError, current_student_id
+from app import live
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import CompletedCourse, Course, DegreePlan, Student, StudentRequirement
@@ -158,6 +159,7 @@ class ConnectStarted(BaseModel):
 
     runs: list[RunStarted]
     demo_mode: bool = False
+    task_id: str | None = None  # live progress: GET /me/connect-mysau/events/{task_id} (Phase 4)
 
 
 def _number(value) -> float | None:
@@ -278,10 +280,26 @@ def connect_mysau(body: ConnectRequest | None = None, student_id: uuid.UUID = De
         # course schedule already saved on this laptop is used as is (re-importing the older
         # committed file would mark newer sections inactive), and nothing is written.
         return {"runs": [], "demo_mode": True}
+    task = live.LiveTask("mysau", owner=student_id)  # the connect's real steps, for the modal
     try:
-        run_ids = mysau_run.start_connect(student_id, fetch)
+        run_ids = mysau_run.start_connect(student_id, fetch, live=task)
     except mysau_run.StudentNotFound:
         return JSONResponse(status_code=401, content={"error": "not_authenticated"})
     except mysau_run.ConnectAlreadyRunning:
         return JSONResponse(status_code=409, content={"error": "connect_already_running"})
-    return {"runs": [{"id": run_id, "kind": kind} for kind, run_id in run_ids.items()]}
+    live.register(task)
+    return {"runs": [{"id": run_id, "kind": kind} for kind, run_id in run_ids.items()], "task_id": task.id}
+
+
+@router.get("/connect-mysau/events/{task_id}", response_class=StreamingResponse, responses={
+    200: {"content": {"text/event-stream": {}},
+          "description": "The connect's real steps (app/live.py events): sign in, course schedule, degree audit, "
+                         "saving; then complete {runs: {kind: {ok, code}}} or error {code}."},
+    404: {"description": '{ "error": "connect_not_found" }'}})
+def connect_events(task_id: str, request: Request, student_id: uuid.UUID = Depends(current_student_id)):
+    """Live progress for the student's own Connect mySAU (Phase 4). Replays from the start, so the
+    modal can reconnect. Closing it does not stop the connect: the student may still be signing in."""
+    task = live.find(task_id, student_id)
+    if task is None:
+        raise ApiError(404, "connect_not_found")
+    return live.sse_response(request, task, cancel_on_close=False)

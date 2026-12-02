@@ -138,3 +138,17 @@ def test_auto_generate_explanations_never_show_a_quick_replies_line():
     client = FakeClient([text_response("This fits your week.\nQuick replies: Save it | Change it")])
     result = suggest.suggest(make_data(), SuggestRequest(), client, "m")
     assert result.explanation == "This fits your week."
+
+
+@pytest.mark.parametrize("text", [
+    "ECON 2103 Principles of Microeconomics covers supply and demand. It leads to ECON 2203.",  # one course's content
+    "Electives you could take: ART 2013 Art Appreciation and HUM 2003 Film Appreciation.",  # a list of options
+    "Spring 2027: CSCI 4133, CSCI 4153.\nFall 2027: CSCI 4922, CSCI 3203.",  # a multi-term plan
+])
+def test_no_show_as_schedule_button_on_answers_that_are_not_a_schedule(text):
+    # Dec 1: the button landed on these, pushing out one of Flow's own replies.
+    assert not advisor.looks_like_a_schedule(text)
+
+
+def test_a_schedule_with_times_in_text_still_gets_the_button():
+    assert advisor.looks_like_a_schedule("CSCI 4133 (TR 14:10) and CSCI 4153 (MW 12:40) fit around work.")

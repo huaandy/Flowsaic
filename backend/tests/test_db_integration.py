@@ -345,3 +345,161 @@ def test_record_and_planning_happy_paths(world):
 def test_refresh_run_404(world):
     andy = sign_in(world.andy)
     assert andy.get(f"/data/refresh/{uuid.uuid4()}").json() == {"error": "refresh_run_not_found"}
+
+
+# --- every route: one success call, and the 404 of every route that takes an id ---------------------
+# Closes the AUDIT.md Phase 1 gap "happy path and 404 per endpoint": the tests above go deep on the
+# main endpoints, and this one makes sure no route is left without a success case. A new route fails
+# the last assert until it's added here (the /dev pages are covered in test_dev.py / test_dev_access.py).
+
+DEV_ROUTES = {("GET", "/dev"), ("POST", "/dev/chat"), ("GET", "/dev/courses"), ("GET", "/dev/lab/sections"),
+              ("POST", "/dev/lab/solve"), ("GET", "/dev/search"), ("GET", "/dev/stats"), ("GET", "/dev/tables"),
+              ("GET", "/dev/tables/{name}")}
+
+
+def sse_events(response) -> list[tuple[str, dict]]:
+    import json
+
+    events, kind = [], None
+    for line in response.iter_lines():
+        if line.startswith("event: "):
+            kind = line[7:]
+        elif line.startswith("data: "):
+            events.append((kind, json.loads(line[6:])))
+    return events
+
+
+def test_every_route_has_a_success_case_and_its_404s(world, monkeypatch):
+    from app import advisor, refresh, suggest as suggest_engine
+    from app.config import get_settings
+    from app.main import app
+    from app.mysau import run as mysau_run
+    from tests.test_api_contract import ROUTES
+
+    # No Gemini, no mySAU browser, no scraping: each route still runs its real handler and SQL.
+    def no_key():
+        raise RuntimeError("no Gemini key in tests")
+
+    monkeypatch.setattr(get_settings(), "gemini_model", "test-model")
+    monkeypatch.setattr(get_settings(), "demo_mode", False)
+    monkeypatch.setattr(advisor, "get_client", no_key)  # Flow answers its calm "can't reach my tools"
+    monkeypatch.setattr(suggest_engine, "get_client", no_key)  # Auto-generate explains in code
+    monkeypatch.setattr(mysau_run, "run_connect",
+                        lambda student_id, kinds, run_ids, live=None, **kw: live and live.complete({"runs": {}}))
+    real_refresh = refresh.start_public_refresh
+    monkeypatch.setattr(refresh, "start_public_refresh",
+                        lambda: real_refresh({"degree_maps": lambda: 0, "course_info": lambda: 0}, wait=True))
+
+    hit: set[tuple[str, str]] = set()
+
+    def call(client, method, route, path, status, **kwargs):
+        response = client.request(method, path, **kwargs)
+        assert response.status_code == status, (method, path, response.text)
+        hit.add((method, route))
+        return response
+
+    def connect_finished():  # the fake connect's thread releases the one-at-a-time lock
+        assert mysau_run._lock.acquire(timeout=5)
+        mysau_run._lock.release()
+
+    anyone, missing, term = TestClient(app), str(uuid.uuid4()), str(world.term_id)
+
+    # Public pages and sign-in.
+    call(anyone, "GET", "/", "/", 200)
+    call(anyone, "GET", "/home", "/home", 307, follow_redirects=False)
+    # The test database has no demo data, so other checks may say down; the database itself is up.
+    health = call(anyone, "GET", "/health", "/health", 200).json()
+    assert {c["name"]: c["ok"] for c in health["checks"]}["Database"] is True
+    call(anyone, "POST", "/auth/login", "/auth/login", 200, json={"email": world.andy.email, "password": "x"})
+    andy = sign_in(world.andy)
+
+    # The student's own record.
+    assert call(andy, "GET", "/me", "/me", 200).json()["name"] == "Test Andy"
+    completed = call(andy, "GET", "/me/completed-courses", "/me/completed-courses", 200).json()
+    assert [c["course_code"] for c in completed] == [world.alg.code]
+    call(andy, "GET", "/me/progress", "/me/progress", 200)
+    assert call(andy, "GET", "/me/audit", "/me/audit", 200).json()["requirements"] == []
+
+    # Events, preferences, settings.
+    assert call(andy, "GET", "/me/events", "/me/events", 200).json() == []
+    event = call(andy, "POST", "/me/events", "/me/events", 201, json={
+        "title": "Shift", "day": "M", "start_time": "08:00", "end_time": "09:00", "category": "work"}).json()
+    edit = {"title": "Shift", "day": "T", "start_time": "08:00", "end_time": "09:00"}
+    assert call(andy, "PUT", "/me/events/{event_id}", f"/me/events/{event['id']}", 200, json=edit).json()["day"] == "T"
+    call(andy, "DELETE", "/me/events/{event_id}", f"/me/events/{event['id']}", 204)
+    gone = {"error": "event_not_found"}
+    assert call(andy, "PUT", "/me/events/{event_id}", f"/me/events/{missing}", 404, json=edit).json() == gone
+    assert call(andy, "DELETE", "/me/events/{event_id}", f"/me/events/{missing}", 404).json() == gone
+    assert call(andy, "GET", "/me/preferences", "/me/preferences", 200).json()["updated_at"] is None
+    assert call(andy, "PUT", "/me/preferences", "/me/preferences", 200, json={"lunch": True}).json()["updated_at"]
+    assert call(andy, "GET", "/me/settings", "/me/settings", 200).json()["appearance"] == "light"
+    assert call(andy, "PUT", "/me/settings", "/me/settings", 200, json={"larger_text": True}).json()["larger_text"] is True
+
+    # Catalog and search.
+    assert call(andy, "GET", "/terms", "/terms", 200).json()[0]["id"] == term
+    assert call(andy, "GET", "/courses", f"/courses?term_id={term}", 200).json()["total"] == 5
+    assert call(andy, "GET", "/courses", f"/courses?term_id={missing}", 404).json() == {"error": "term_not_found"}
+    assert call(andy, "GET", "/courses/{course_id}", f"/courses/{world.lab.id}", 200).json()["code"] == world.lab.code
+    assert call(andy, "GET", "/courses/{course_id}", f"/courses/{missing}", 404).json() == {"error": "course_not_found"}
+    call(andy, "GET", "/search", "/search?q=Networks", 200)
+
+    # Schedules, from the check to the PDF.
+    body = {"name": "Every route", "term_id": term, "section_ids": [str(world.s_db.id)], "source": "manual"}
+    assert call(andy, "POST", "/schedules/check", "/schedules/check", 200, json=body).json()["conflicts"] == []
+    plan = call(andy, "POST", "/schedules", "/schedules", 201, json=body).json()
+    assert [s["id"] for s in call(andy, "GET", "/schedules", "/schedules", 200).json()] == [plan["id"]]
+    call(andy, "GET", "/schedules/{schedule_id}", f"/schedules/{plan['id']}", 200)
+    call(andy, "PUT", "/schedules/{schedule_id}", f"/schedules/{plan['id']}", 200, json={**body, "name": "Renamed"})
+    pdf = andy.get(f"/schedules/{plan['id']}/pdf")
+    hit.add(("GET", "/schedules/{schedule_id}/pdf"))
+    if pdf.status_code == 503:  # no Chromium on this machine (setup.cmd installs it)
+        assert pdf.json() == {"error": "pdf_unavailable"}
+    else:
+        assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    call(andy, "DELETE", "/schedules/{schedule_id}", f"/schedules/{plan['id']}", 204)
+    for method, route, kwargs in [("GET", "/schedules/{schedule_id}", {}),
+                                  ("PUT", "/schedules/{schedule_id}", {"json": body}),
+                                  ("DELETE", "/schedules/{schedule_id}", {}),
+                                  ("GET", "/schedules/{schedule_id}/pdf", {})]:
+        response = call(andy, method, route, route.replace("{schedule_id}", plan["id"]), 404, **kwargs)
+        assert response.json() == {"error": "schedule_not_found"}
+
+    # AI: Auto-generate (no plan, so nothing to build, said in words) and Flow (Gemini unreachable).
+    assert call(andy, "POST", "/ai/suggest", "/ai/suggest", 200, json={}).json()["explanation"]
+    reply = call(andy, "POST", "/ai/advisor", "/ai/advisor", 200, json={"message": "Hi Flow"}).json()
+    assert reply["degraded"] is True and reply["reply"]
+    with andy.stream("POST", "/ai/advisor/stream", json={"message": "Hi again"}) as response:
+        assert response.status_code == 200
+        events = sse_events(response)
+    hit.add(("POST", "/ai/advisor/stream"))
+    assert events[-1][0] == "complete" and events[-1][1]["result"]["degraded"] is True
+
+    # Connect mySAU (fake browser) and its live steps.
+    started = call(andy, "POST", "/me/connect-mysau", "/me/connect-mysau", 202, json={"fetch": ["sections"]}).json()
+    with andy.stream("GET", f"/me/connect-mysau/events/{started['task_id']}") as response:
+        assert response.status_code == 200 and sse_events(response)[-1][0] == "complete"
+    hit.add(("GET", "/me/connect-mysau/events/{task_id}"))
+    route = "/me/connect-mysau/events/{task_id}"
+    assert call(andy, "GET", route, f"/me/connect-mysau/events/{missing}", 404).json() == {"error": "connect_not_found"}
+    connect_finished()
+    started = call(anyone, "POST", "/connect/mysau", "/connect/mysau", 202,
+                   json={"student_id": str(world.andy.id), "fetch": ["audit"]}).json()
+    assert [r["kind"] for r in started["runs"]] == ["audit"]
+    connect_finished()
+    assert call(anyone, "POST", "/connect/mysau", "/connect/mysau", 404,
+                json={"student_id": missing, "fetch": ["audit"]}).json() == {"error": "student_not_found"}
+
+    # Public data refresh (fake scrapers) and its run rows.
+    runs = call(anyone, "POST", "/data/refresh/public", "/data/refresh/public", 202).json()["runs"]
+    row = call(anyone, "GET", "/data/refresh/{run_id}", f"/data/refresh/{runs[0]['id']}", 200).json()
+    assert row["status"] == "ok"
+    assert call(anyone, "GET", "/data/refresh/{run_id}", f"/data/refresh/{missing}", 404).json() == {
+        "error": "refresh_run_not_found"}
+
+    # Sign out last: the session is gone afterwards.
+    call(andy, "POST", "/auth/logout", "/auth/logout", 204)
+    assert andy.get("/me").json() == {"error": "not_authenticated"}
+
+    every = {(method, path) for method, path, _ in ROUTES}
+    assert every - DEV_ROUTES - hit == set(), "a route has no success test here"
+    assert DEV_ROUTES <= every, "a /dev route was renamed: update DEV_ROUTES"

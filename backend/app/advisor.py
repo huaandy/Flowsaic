@@ -35,7 +35,7 @@ from app.db import SessionLocal
 from app.demo_seed import PLACEHOLDER_EMAILS, PLACEHOLDER_NAMES
 from app.course_search import search_courses
 from app.course_search import text_matches as course_text_matches
-from app.embeddings import GEMINI_ERRORS, get_client
+from app.embeddings import FAILURE_HELP, GEMINI_ERRORS, NEEDS_ACTION, gemini_failure_reason, get_client
 from app.models import Course, Student, Term
 from app.routers import planning
 from app.guardrails import catalog_data
@@ -46,6 +46,9 @@ MAX_STEPS = 10  # model calls per message (tool rounds + the final answer)
 # Past this many seconds Flow stops calling tools and answers with what it has, so one message
 # can't run on for minutes even when every call is slow (audit C1). Each call also times out at 30 s.
 DEADLINE_SECONDS = 60.0
+# How hard Gemini thinks on each chat call (None = the model's default). Low, measured Dec 1 on 13
+# realistic turns run together: mean 66 s -> 42 s, worst 120 s -> 71 s, same answers (AUDIT.md).
+CHAT_THINKING: str | None = "low"
 WRAP_UP = ("(Flowsaic: two tool steps left. If you have a good schedule, call propose_schedule now; "
            "then answer the student.)")
 ANSWER_NOW = "(Flowsaic: answer the student now in plain text, using what you already found.)"
@@ -155,11 +158,13 @@ TOOLS = types.Tool(function_declarations=TOOL_DECLARATIONS)
 
 
 class AdvisorUnavailable(RuntimeError):
-    """Gemini isn't configured or can't be reached. .code is the API error code."""
+    """Gemini isn't configured or can't be reached. .code is the API error code; .reason says why
+    (embeddings.FAILURE_HELP: out_of_credits, rate_limited, network...), for the logs."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, reason: str | None = None):
         super().__init__(code)
         self.code = code
+        self.reason = reason
 
 
 # --- the data Flow works from ----------------------------------------------------------------
@@ -776,12 +781,13 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
     if live is not None:
         tools.on_retry = lambda n, label: live.retry(n, label)
     system = prompts.load_prompt(version) + "\n\n" + build_student_record(data)
+    thinking = {"thinking_config": types.ThinkingConfig(thinking_level=CHAT_THINKING)} if CHAT_THINKING else {}
     config = types.GenerateContentConfig(
         system_instruction=system, tools=[TOOLS], temperature=0.4, max_output_tokens=MAX_OUTPUT_TOKENS,
-        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True), **thinking,
     )
     final_config = types.GenerateContentConfig(system_instruction=system, temperature=0.4,
-                                               max_output_tokens=MAX_OUTPUT_TOKENS)
+                                               max_output_tokens=MAX_OUTPUT_TOKENS, **thinking)
     contents = [
         types.Content(role="user" if turn["role"] == "user" else "model", parts=[types.Part.from_text(text=turn["text"])])
         for turn in history
@@ -904,8 +910,8 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
             contents.append(types.Content(role="model", parts=[types.Part.from_text(text=text)]))
             contents.append(types.Content(role="user", parts=[types.Part.from_text(text=CHECK_FIRST)]))
             text = steps(3) or text
-    except GEMINI_ERRORS:  # down, rate-limited, timed out or no network (httpx errors aren't APIError)
-        raise AdvisorUnavailable("ai_unavailable") from None
+    except GEMINI_ERRORS as error:  # down, rate-limited, out of credits, timed out or no network
+        raise AdvisorUnavailable("ai_unavailable", gemini_failure_reason(error)) from None
     except FlowStopped:
         # Stop: keep what the student already saw; nothing else is sent (the stream is closed).
         shown = guard["now"].shown_raw.strip()
@@ -928,6 +934,7 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
                 else "Sorry, I couldn't come up with an answer for that. Could you rephrase it?")
 
     # Output guardrails. Course codes the student didn't type must be real SAU courses.
+    text = guardrails.strip_catalog_markers(text)
     text, unknown = guardrails.remove_unknown_codes(text, data.known_codes, typed)
     if unknown:
         hits.append("unknown_course_code")
@@ -936,7 +943,7 @@ def run_flow(data: AdvisorData, message: str, history: list[dict], *, client, mo
         hits.append("other_student_data")
         text, suggestions = guardrails.LEAK_REPLY, []
 
-    if not tools.proposals and len(set(COURSE_MENTION_RE.findall(text))) >= 2 and not asks_a_question(text):
+    if not tools.proposals and looks_like_a_schedule(text) and not asks_a_question(text):
         # Flow talked about a schedule but made no card: give the student a one-click way to get one.
         # Not when it ends on a question ("Which of these interests you?"): it's listing options and
         # waiting for an answer, and its own quick replies are the answers (Nov 20).
@@ -989,6 +996,18 @@ QUICK_REPLIES_RE = re.compile(r"^[ \t*_>-]*quick[ -]?replies[ \t*_]*:[ \t*_]*(?P
 COURSE_MENTION_RE = re.compile(r"\b[A-Z]{2,4} \d{4}\b")
 MAX_QUICK_REPLIES = 3
 SHOW_AS_SCHEDULE = "Show this as a schedule"
+CLOCK_RE = re.compile(r"\b\d{1,2}:\d{2}\b")
+SCHEDULE_WORD_RE = re.compile(r"\b(schedule|swap|swapped|draft)\b", re.I)
+TERM_RE = re.compile(r"\b(Spring|Summer|Fall) 20\d\d\b")
+
+
+def looks_like_a_schedule(text: str) -> bool:
+    """A schedule written out in text: 2+ courses, plus class times or schedule words, for one term.
+    Tested Dec 1: the "Show this as a schedule" button used to land on answers about one course's
+    content, elective lists and three-semester plans, pushing out one of Flow's own replies."""
+    if len(set(COURSE_MENTION_RE.findall(text))) < 2 or len(set(TERM_RE.findall(text))) > 1:
+        return False
+    return bool(CLOCK_RE.search(text) or SCHEDULE_WORD_RE.search(text))
 
 
 def split_quick_replies(text: str) -> tuple[str, list[str]]:
@@ -1085,13 +1104,31 @@ def load_advisor_data(student_id: uuid.UUID, client: genai.Client) -> AdvisorDat
 DOWN_REPLY = ("I can't reach my planning tools right now, so I can't look anything up for you. "
               "Create Schedule still works without me: it checks conflicts on its own. "
               "Try me again in a minute.")
+# When waiting won't help (out of credits, no key...): no "in a minute" promise. The student never
+# hears why; the person running the laptop sees it in the console and the event log.
+DOWN_REPLY_LATER = DOWN_REPLY.replace("Try me again in a minute.", "Try me again a little later.")
+_last_console_warning: dict[str, float] = {}
 
 
-def unavailable_reply(first_name: str = UNKNOWN_NAME) -> dict:
-    """Gemini is down, slow or unreachable: Flow says so in its own voice (HTTP 200), so the chat
-    stays usable and nothing looks broken. Manual scheduling never needs Gemini."""
-    guardrails.log_event("guardrail", rule="gemini_unavailable", prompt_version=prompts.active_version())
-    return _turn_result(DOWN_REPLY, ["Try again"], first_name, prompt_version=prompts.active_version(),
+def warn_operator(reason: str) -> None:
+    """Say in the console why Flow can't reach Gemini and what to do, at most once a minute per
+    reason, so the start.cmd window explains the problem instead of filling up."""
+    now = clock_time.monotonic()
+    if now - _last_console_warning.get(reason, -1e9) >= 60:
+        _last_console_warning[reason] = now
+        import logging
+
+        logging.getLogger("flowsaic.flow").warning("Flow can't reach Gemini (%s): %s", reason, FAILURE_HELP[reason])
+
+
+def unavailable_reply(first_name: str = UNKNOWN_NAME, reason: str = "other") -> dict:
+    """Gemini is down, slow, unreachable or out of credits: Flow says so in its own voice (HTTP 200),
+    so the chat stays usable and nothing looks broken. Manual scheduling never needs Gemini."""
+    reason = reason if reason in FAILURE_HELP else "other"
+    guardrails.log_event("guardrail", rule="gemini_unavailable", reason=reason, prompt_version=prompts.active_version())
+    warn_operator(reason)
+    reply = DOWN_REPLY_LATER if reason in NEEDS_ACTION else DOWN_REPLY
+    return _turn_result(reply, ["Try again"], first_name, prompt_version=prompts.active_version(),
                         guardrails_hit=["gemini_unavailable"], degraded=True)
 
 
@@ -1112,9 +1149,10 @@ def advise(student_id: uuid.UUID, message: str, history: list[dict], *, live=Non
         live.step_done("record")
     try:
         if client is None:
-            raise AdvisorUnavailable("ai_unavailable")
+            raise AdvisorUnavailable("ai_unavailable", "no_key")
         return run_flow(data, message, history, client=client, model=settings.gemini_model, live=live, present=present)
-    except (AdvisorUnavailable, *GEMINI_ERRORS):
+    except (AdvisorUnavailable, *GEMINI_ERRORS) as error:
+        reason = getattr(error, "reason", None) or gemini_failure_reason(error)
         # Demo mode: a scripted demo prompt gets its saved answer (cards re-checked); anything else,
         # or outside demo mode, gets Flow's calm "can't reach my tools" reply.
         if settings.demo_mode:
@@ -1122,6 +1160,7 @@ def advise(student_id: uuid.UUID, message: str, history: list[dict], *, live=Non
 
             saved = demo_cache.cached_answer(data, data.student_email, message, prompts.active_version())
             if saved is not None:
+                warn_operator(reason)  # the student gets a saved answer; the presenter still learns why
                 return saved
-        return unavailable_reply(data.first_name)
+        return unavailable_reply(data.first_name, reason)
 

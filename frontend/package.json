@@ -11,7 +11,8 @@
     "format": "oxfmt",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:demo": "node e2e/run-demo-mode.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",

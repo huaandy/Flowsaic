@@ -9,7 +9,7 @@ export function FlowPulse({ label = 'Flow is working' }: { label?: string }) {
   return <span className="flow-pulse" role="img" aria-label={label}><i /><i /><i /></span>
 }
 
-export function LiveProgress({ state, slowNote = 'Still working, this one’s a big plan…', hideDone = false }: { state: LiveState<unknown>; slowNote?: string; hideDone?: boolean }) {
+export function LiveProgress({ state, hideDone = false }: { state: LiveState<unknown>; hideDone?: boolean }) {
   const steps = hideDone ? state.steps.filter(step => step.status === 'active') : state.steps
   return <div className="live-progress" role="status" aria-live="polite">
     <ul>
@@ -19,6 +19,5 @@ export function LiveProgress({ state, slowNote = 'Still working, this one’s a 
       </li>)}
       {state.retries.map(retry => <li key={`retry-${retry.n}`} className="live-step retry"><span className="live-step-icon retry" aria-hidden="true">↻</span><span>{retry.label}</span></li>)}
     </ul>
-    {state.slow && state.status === 'running' && <p className="live-slow-note">{slowNote}</p>}
   </div>
 }

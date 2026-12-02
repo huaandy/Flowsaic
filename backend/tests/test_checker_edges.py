@@ -89,3 +89,15 @@ def test_flexible_commitment_only_warns_and_fixed_blocks():
     assert codes(result, "conflicts") == []
     assert codes(result, "warnings") == ["commitment_overlap_flexible"]
     assert "personal/study" in result["warnings"][0]["message"]
+
+
+def test_online_only_never_takes_a_section_that_lists_meeting_days():
+    # Dec 1: "all online" put ENGL 1123-092 (MTWRF, no times listed) on the card as online.
+    from types import SimpleNamespace
+
+    from app import solver
+
+    section = SimpleNamespace(capacity=20, seats_open=5, instructor="Staff", meets=False, days="MTWRF")
+    assert solver.why_not(section, solver.Constraints(online_only=True)) == "meets in person (times not listed)"
+    online = SimpleNamespace(capacity=20, seats_open=5, instructor="Staff", meets=False, days=None)
+    assert solver.why_not(online, solver.Constraints(online_only=True)) is None

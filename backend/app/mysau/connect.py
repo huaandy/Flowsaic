@@ -14,6 +14,7 @@ The browser opens on the machine running the backend. Fine for the demo laptop; 
 problem for semester 2 (noted in AGENTS.md).
 """
 
+import json
 import logging
 import re
 import time
@@ -32,6 +33,7 @@ STEP_TIMEOUT_MS = 60_000
 NAV_WAIT_MS = 30_000  # wait this long for a menu link before looking for it another way
 RECALCULATE_TIMEOUT_MS = 120_000
 CAPTURE_TIMEOUT_SECONDS = 90
+EXPORT_ATTEMPTS = 2  # an export whose file never arrives is tried once more (see run_exports)
 RECEIVED_PAGE = (
     "<!doctype html><title>Flowsaic</title><body style='font-family:sans-serif;padding:2em'>"
     # Shown where the export would have downloaded, sometimes the main window. It used to say "You
@@ -39,6 +41,100 @@ RECEIVED_PAGE = (
     "<p><strong>Flowsaic received this file.</strong></p>"
     "<p>Keep this window open. Flowsaic continues on its own and closes it when it's done.</p></body>"
 )
+
+# The loading screen shown over mySAU once the student is signed in, so they see one calm page
+# instead of the browser clicking through mySAU on its own. It must never get in the exports' way:
+# - pointer-events: none, so Playwright's clicks (and its hit-target check) reach mySAU underneath;
+# - a closed shadow root and aria-hidden, so get_by_role / get_by_text never see its words;
+# - styles set through the DOM and the spinner through element.animate, which mySAU's page rules
+#   (Content-Security-Policy) allow, unlike <style> tags;
+# - main window only, not mySAU's frames. It reads nothing from the page.
+LOADING_SCRIPT = """(() => {
+  if (window.top !== window) return;
+  const text = __TEXT__;
+  const key = Symbol.for('flowsaic.loading');
+  const box = (words, style) => {
+    const node = document.createElement('div');
+    node.textContent = words || '';
+    Object.assign(node.style, style);
+    return node;
+  };
+  const mount = () => {
+    if (window[key]) return;
+    const root = document.documentElement;
+    if (!root) {  // a brand-new page: cover it the moment <html> exists, before mySAU paints
+      new MutationObserver((_, watch) => {
+        if (document.documentElement) { watch.disconnect(); mount(); }
+      }).observe(document, { childList: true });
+      return;
+    }
+    const host = document.createElement('div');
+    host.setAttribute('aria-hidden', 'true');
+    Object.assign(host.style, { position: 'fixed', inset: '0', zIndex: '2147483647', pointerEvents: 'none' });
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const panel = box('', { position: 'absolute', inset: '0', background: '#f6f7fb', display: 'flex',
+      flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '16px', padding: '24px',
+      textAlign: 'center', color: '#1f2937', fontFamily: 'system-ui, "Segoe UI", sans-serif' });
+    const spinner = box('', { width: '40px', height: '40px', borderRadius: '50%', border: '4px solid #dbe1ee',
+      borderTopColor: '#4f46e5', boxSizing: 'border-box' });
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      spinner.animate([{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }], { duration: 900, iterations: Infinity });
+    }
+    panel.append(box('Flowsaic', { fontSize: '24px', fontWeight: '700' }), spinner,
+      box(text.what, { fontSize: '17px', maxWidth: '560px' }),
+      box(text.keep, { fontSize: '14px', color: '#4b5563', maxWidth: '460px' }));
+    shadow.append(panel);
+    root.append(host);
+    window[key] = true;
+  };
+  mount();
+})()"""
+
+
+def loading_text(fetch: set[str]) -> dict[str, str]:
+    """What the loading screen says, naming only what this connect fetches."""
+    parts = [words for kind, words in (("sections", "the course schedule"), ("audit", "your degree audit"))
+             if kind in fetch]
+    return {"what": f"Getting {' and '.join(parts) or 'your data'} from mySAU…",
+            "keep": "Keep this window open. It closes by itself when it's done."}
+
+
+def bring_back(page) -> None:
+    """Show `page` (the loading-screen tab) again. Cosmetic only: never fails an export."""
+    try:
+        page.bring_to_front()
+    except Exception:
+        pass
+
+
+def keep_in_front(page) -> Callable:
+    """A context 'page' handler: when an export opens a new tab, switch straight back to the
+    loading-screen tab, and again each time that tab loads or navigates, since a tab can take the
+    focus again later. Seen live Dec 1: the exports open two tabs (one opening as the PDF was being
+    built), and Chromium showed them, blank, instead of the loading screen. capture_file also
+    switches back while it waits. The files are captured from the network, which works the same
+    in a background tab."""
+    def watch(new_page) -> None:
+        bring_back(page)
+        for event in ("domcontentloaded", "load", "framenavigated"):
+            try:
+                new_page.on(event, lambda *_: bring_back(page))
+            except Exception:
+                pass
+    return watch
+
+
+def show_loading_screen(context, page, fetch: set[str]) -> None:
+    """Cover every page this browser opens from now on (and the current one) with the loading
+    screen, and keep that tab in front. Purely cosmetic: if it can't be shown, the connect goes on
+    exactly as before."""
+    script = LOADING_SCRIPT.replace("__TEXT__", json.dumps(loading_text(fetch)))
+    try:
+        context.add_init_script(script)
+        context.on("page", keep_in_front(page))
+        page.evaluate(script)
+    except Exception as error:
+        log.info("loading screen not shown (%s)", type(error).__name__)
 
 
 # Playwright error messages quote the page (element HTML, URLs), so they are never stored.
@@ -148,6 +244,8 @@ def capture_file(context, page, kind: str, click: Callable[[], None]) -> bytes:
         deadline = time.monotonic() + CAPTURE_TIMEOUT_SECONDS
         while "body" not in captured and time.monotonic() < deadline:
             page.wait_for_timeout(500)
+            if len(context.pages) > 1:
+                bring_back(page)  # a tab the export opened mustn't hide the loading screen
     finally:
         # ignoreErrors: handlers still running for in-flight requests can't fail the next step.
         context.unroute_all(behavior="ignoreErrors")
@@ -388,31 +486,97 @@ def run_exports(context, page, fetch: set[str], status: Callable[[str], None], r
     """Run each requested export on its own: one that fails doesn't lose the others.
 
     A failure is stored in result.errors[kind] as e.g.
-    "audit_export:academics_link failed (Error: more_than_one_match)".
+    "audit_export:academics_link failed (Error: more_than_one_match)". After each export a
+    status line says how it went ("sections received" / "sections failed"), so the live
+    progress (Phase 4) closes each step when it really ends.
     """
     for kind, (step, line, export, attr) in exports.items():
         if kind not in fetch:
             continue
         status(line)
-        where = {"sub": "start"}
+        for attempt in range(1, EXPORT_ATTEMPTS + 1):
+            where = {"sub": "start"}
 
-        def mark(sub: str, where=where) -> None:
-            where["sub"] = sub
+            def mark(sub: str, where=where) -> None:
+                where["sub"] = sub
 
-        try:
-            setattr(result, attr, export(context, page, mark))
-        except ConnectError as error:  # one of ours, e.g. pdf_not_received
-            result.errors[kind] = f"{step}:{where['sub']} failed ({error.step})"
-        except Exception as error:
-            result.errors[kind] = str(ConnectError(f"{step}:{where['sub']}", error))
+            try:
+                setattr(result, attr, export(context, page, mark))
+                result.errors.pop(kind, None)
+                break
+            except ConnectError as error:  # one of ours, e.g. csv_not_received
+                result.errors[kind] = f"{step}:{where['sub']} failed ({error.step})"
+                # The click happened but mySAU never sent the file (seen live Dec 1 on the course
+                # schedule; the same export worked minutes earlier). The student is still signed
+                # in, so try that export once more before giving up. Anything else isn't retried.
+                if not error.step.endswith("_not_received") or attempt == EXPORT_ATTEMPTS:
+                    break
+                status(f"{kind} retrying")
+            except Exception as error:
+                result.errors[kind] = str(ConnectError(f"{step}:{where['sub']}", error))
+                break
+        status(f"{kind} {'failed' if kind in result.errors else 'received'}")
 
 
-def run_browser(fetch: set[str], status: Callable[[str], None] = lambda _: None) -> Captured:
+# The Phase 4 flow (MYSAU_HEADLESS_SCRAPE=true): a small sign-in window that closes as soon as the
+# student is signed in, then the exports in a headless browser. Only mySAU's own cookies cross
+# over, in memory; Microsoft's and Duo's never leave the sign-in window.
+# Desktop width on purpose: at 520 px mySAU switches to its phone layout and hides the Login button
+# in a menu, so it couldn't be clicked for the student (live test, Dec 1). 1280 is the width the
+# one-window flow used, where the click works.
+SIGN_IN_WINDOW_ARGS = ["--window-size=1300,820"]
+SIGN_IN_VIEWPORT = {"width": 1280, "height": 720}
+HANDOFF_DOMAIN = "saumag.edu"
+
+
+def mysau_cookies(cookies: list[dict]) -> list[dict]:
+    """The cookies the headless browser needs: my.saumag.edu's session, nothing from Microsoft."""
+    return [c for c in cookies if (c.get("domain") or "").lstrip(".").lower().endswith(HANDOFF_DOMAIN)]
+
+
+def sign_in(playwright, status: Callable[[str], None]) -> list[dict]:
+    """Open the small sign-in window, wait for the student, return mySAU's cookies and close the
+    window (closed in `finally`, whatever happens). Nothing is written anywhere."""
+    browser = playwright.chromium.launch(headless=False, args=SIGN_IN_WINDOW_ARGS)
+    context, step = None, "open_browser"
+    try:
+        context = browser.new_context(accept_downloads=False, viewport=SIGN_IN_VIEWPORT)
+        page = context.new_page()
+        page.set_default_timeout(STEP_TIMEOUT_MS)
+        step = "open_mysau"
+        page.goto(MYSAU_URL)
+        step = "login"
+        status("waiting for the student to sign in")
+        wait_for_login(page)
+        return mysau_cookies(context.cookies())
+    except ConnectError:
+        raise
+    except Exception as error:
+        raise ConnectError(step, error) from None
+    finally:
+        if context is not None:
+            context.close()
+        browser.close()
+
+
+def run_browser(fetch: set[str], status: Callable[[str], None] = lambda _: None,
+                *, headless_scrape: bool | None = None) -> Captured:
     """Open the browser, wait for the student's sign-in, export what was asked for.
 
     A failure before the exports (browser, sign-in) raises ConnectError and fails every run.
     A failed export is recorded in result.errors under its kind; the others still run.
+    MYSAU_HEADLESS_SCRAPE picks the flow: off (default) = one visible browser for everything,
+    as tested live Nov 24; on = sign in in a small window, then export headless (Phase 4).
     """
+    from app.config import get_settings
+
+    if headless_scrape is None:
+        headless_scrape = get_settings().mysau_headless_scrape
+    return _run_sign_in_then_headless(fetch, status) if headless_scrape else _run_headed(fetch, status)
+
+
+def _run_headed(fetch: set[str], status: Callable[[str], None]) -> Captured:
+    """The Nov 17-24 flow: one visible browser for sign-in and exports."""
     from playwright.sync_api import sync_playwright
 
     result = Captured()
@@ -430,6 +594,9 @@ def run_browser(fetch: set[str], status: Callable[[str], None] = lambda _: None)
             step = "login"
             status("waiting for the student to sign in")
             wait_for_login(page)
+            status("signed in")
+            # From here on the student sees Flowsaic's loading screen, not mySAU being clicked.
+            show_loading_screen(context, page, fetch)
             step = "export"
             run_exports(context, page, fetch, status, result)
         except ConnectError:
@@ -437,6 +604,41 @@ def run_browser(fetch: set[str], status: Callable[[str], None] = lambda _: None)
         except Exception as error:
             raise ConnectError(step, error) from None
         finally:
+            if context is not None:
+                context.close()
+            browser.close()
+    return result
+
+
+def _run_sign_in_then_headless(fetch: set[str], status: Callable[[str], None]) -> Captured:
+    """Phase 4: the sign-in window is gone before any export starts; the exports run headless
+    on mySAU's session cookies, which are dropped from memory as soon as they're handed over."""
+    from playwright.sync_api import sync_playwright
+
+    result = Captured()
+    with sync_playwright() as playwright:
+        cookies = sign_in(playwright, status)
+        status("signed in")
+        browser = playwright.chromium.launch(headless=True)
+        context, step = None, "headless_open"
+        try:
+            context = browser.new_context(accept_downloads=False)
+            context.add_cookies(cookies)
+            cookies = None  # handed over; ours is gone
+            page = context.new_page()
+            page.set_default_timeout(STEP_TIMEOUT_MS)
+            go_home(page)
+            login = page.get_by_role("button", name="Login", exact=True)
+            if login.count() and login.first.is_visible():
+                raise ConnectError("signed_out")  # mySAU didn't accept the handed-over session
+            step = "export"
+            run_exports(context, page, fetch, status, result)
+        except ConnectError:
+            raise
+        except Exception as error:
+            raise ConnectError(step, error) from None
+        finally:
+            cookies = None
             if context is not None:
                 context.close()
             browser.close()

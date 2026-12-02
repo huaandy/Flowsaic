@@ -29,16 +29,16 @@ export function parseSse(buffer: string): { events: ApiLiveEvent[]; rest: string
   return { events, rest }
 }
 
-/** POST a JSON body and call onEvent for each event until the stream ends. Throws ApiError for
- * a refused request (401, 422, 429...) or a broken connection, and the AbortError when stopped. */
+/** POST a JSON body (or GET, with no body) and call onEvent for each event until the stream ends.
+ * Throws ApiError for a refused request (401, 422, 429...) or a broken connection, and the
+ * AbortError when stopped. Flow POSTs its message; Connect mySAU GETs its task's events. */
 export async function streamEvents(path: string, body: unknown, onEvent: (event: ApiLiveEvent) => void, signal: AbortSignal) {
+  const get = body === undefined
   let response: Response
   try {
-    response = await fetch(BASE + path, {
-      method: 'POST', credentials: 'include', signal,
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify(body),
-    })
+    response = await fetch(BASE + path, get
+      ? { method: 'GET', credentials: 'include', signal, headers: { Accept: 'text/event-stream' } }
+      : { method: 'POST', credentials: 'include', signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify(body) })
   } catch (error) {
     if (signal.aborted) throw error
     throw new ApiError(0, 'network_error')
