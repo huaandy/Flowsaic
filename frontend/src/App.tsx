@@ -85,7 +85,6 @@ function App() {
   const [flowMessages, setFlowMessages] = useState<AdvisorMessage[]>([])
   const [flowLoading, setFlowLoading] = useState(false)
   const flowLive = useLiveProgress<ApiAdvisorReply>() // Flow's streamed reply (Phase 3)
-  const [demoMode, setDemoMode] = useState(false) // DEMO_MODE on the backend: saved SAU data only (Phase 5)
   const [connect, setConnect] = useState<ConnectState>({ status: 'idle', message: '' })
   // Semester Planner: starts empty for every student, saved on this device per student on every
   // change (src/planner.ts). Mock-only (src/mock.ts): the approval status.
@@ -120,8 +119,6 @@ function App() {
 
   const loadStudentData = async (student: ApiStudent) => {
     setMe(student)
-    // Demo mode shows a small header badge; a failed health check just means no badge.
-    api.health().then(health => setDemoMode(health.demo_mode)).catch(() => setDemoMode(false))
     setDraftState(store.get(`flowsaic-draft:${student.id}`, EMPTY_DRAFT))
     setPlannerTermsState(readPlanner(store.get(plannerKey(student.id), {})))
     try { localStorage.removeItem('flowsaic-planned-terms') } catch { /* the old shared planner key; plans are per student now */ }
@@ -386,7 +383,7 @@ function App() {
       <button ref={sidebarProfileRef} className={`profile ${accountMenu === 'sidebar' ? 'menu-open' : ''}`} onClick={() => setAccountMenu(current => current === 'sidebar' ? null : 'sidebar')} aria-expanded={accountMenu === 'sidebar'}>{profile.photo ? <img className="avatar profile-avatar-image" src={profile.photo} alt={profile.name} /> : <div className="avatar">{initials}</div>}<span><strong>{profile.name}</strong><small>{profile.major}</small></span><Icon name="arrow" size={15} /></button>
     </aside>
     <main>
-      <header><div className="header-left"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)}><Icon name="menu" /></button><button className="top-brand" onClick={() => go('Dashboard')}><span style={{ fontSize: 25 }}>flowsaic</span></button><i className="header-divider" /><span className="breadcrumb">Workspace /</span> <strong>{title}</strong></div><HeaderSearch onOpen={openSearchResult} onError={showError} /><div className="header-actions">{demoMode && <span className="demo-badge" title="Demo mode: saved SAU data only. No mySAU sign-in, and Flow has saved answers if the internet drops.">Demo mode</span>}<button className="notify" title="Notifications (preview)"><Icon name="bell" /><i /></button></div></header>
+      <header><div className="header-left"><button className="mobile-menu" onClick={() => setSidebarOpen(!sidebarOpen)}><Icon name="menu" /></button><button className="top-brand" onClick={() => go('Dashboard')}><span style={{ fontSize: 25 }}>flowsaic</span></button><i className="header-divider" /><span className="breadcrumb">Workspace /</span> <strong>{title}</strong></div><HeaderSearch onOpen={openSearchResult} onError={showError} /><div className="header-actions"><button className="notify" title="Notifications (preview)"><Icon name="bell" /><i /></button></div></header>
       <div className="canvas">
         {page === 'Dashboard' && <Dashboard go={go} calendarEvents={calendarAll} onAddEvent={addEvent} scheduleStatus={scheduleStatus} savedScheduleCount={termSchedules.length} askFlow={askFlow} viewSchedule={() => { if (!draft.sections.length && termSchedules[0]) loadSavedSchedule(termSchedules[0].id); go('Create Schedule') }} studentName={greetingName} progress={progress} completed={completed} termName={termName} plannerCredits={planner.credits} />}
         {page === 'Degree Progress' && <><section className="page-title"><div><span className="eyebrow">ACADEMIC OVERVIEW</span><h1 className="degree-page-title">Your degree progress</h1><p className="degree-page-subtitle">Track every requirement on your path to graduation.</p></div></section><DegreePage progress={progress} termName={termName} draftCodes={draftCodes} plannedCodes={plannedCodes} plannedCredits={plannedCredits} plannerTerms={shownPlan}openCatalog={code => openCourseInCatalog(code)} addToPlan={addCodeToDraft} askFlow={askFlow} /></>}

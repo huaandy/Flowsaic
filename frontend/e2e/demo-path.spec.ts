@@ -55,7 +55,6 @@ test('the demo path, start to finish', async ({ page }) => {
   // Dashboard, as Andy (user 1).
   await signIn(page, '1')
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Andy')
-  if (DEMO) await expect(page.getByText('Demo mode', { exact: true })).toBeVisible()
 
   // Build by hand: CSCI 4203 and MATH 3043 section 002 overlap (MW 14:10), and Andy's fixed practice
   // blocks both, so the live checker must warn.

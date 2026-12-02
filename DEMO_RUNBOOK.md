@@ -38,7 +38,7 @@ The window prints a startup check. Every line should be `[ OK ]`:
 
 - A `[WARN]` line still lets you demo. A `[FAIL]` line doesn't: it says what to do, and README.md's Troubleshooting has the details.
 - The same check is at http://127.0.0.1:8000/health at any time.
-- The website shows an orange **Demo mode** badge in the header.
+- The website looks the same as the regular app (no Demo mode badge). To check demo mode is on, look for the `DEMO MODE` line in the startup check, or `"demo_mode": true` at /health.
 
 **What demo mode changes:**
 - No requests to SAU at startup.
