@@ -40,10 +40,9 @@ Double-click **`setup.cmd`** in your Flowsaic folder. A black window opens and w
 - **If it just installed Docker Desktop**, it stops and lists three one-time steps. Restart Windows. Open **Docker Desktop** from the Start menu, accept its terms (you can skip signing in; no account is needed), and wait until it says **Engine running**; if it asks to install or update WSL, click yes. Then double-click `setup.cmd` again.
 - **When it's done** it says **"All set!"** after a self-test. Press any key to close the window.
 - **Running it again is always safe.** If anything goes wrong, fix what the red line says and double-click `setup.cmd` again; it picks up where it left off.
-- **Questions about the sign-in users** (only when they already exist; Enter = No for both):
-  - *"Put demo users 1-3 back to their demo data?"* Yes resets Andy, Aaron and Victor (courses, commitments, preferences). User 4 keeps its mySAU data either way, and user 5 always starts empty anyway.
-  - *"Clear user 4's mySAU data so you can test a first connect again?"* Yes empties user 4 (and puts its placeholder name back).
-  - To answer without being asked: `setup.cmd -ResetUsers yes -ClearReturning no`.
+- **Sign-in users:** every run puts demo users 1-3 (Andy, Aaron and Victor) back to their demo data (courses, commitments, preferences) without asking. User 4 keeps its mySAU data, and user 5 always starts empty anyway.
+  - One question, only when the users already exist (Enter = No): *"Clear user 4's mySAU data so you can test a first connect again?"* Yes empties user 4 (and puts its placeholder name back).
+  - To answer without being asked: `setup.cmd -ClearReturning no`. To leave users 1-3 as they are: `setup.cmd -ResetUsers no`.
 
 ### 4. Start Flowsaic
 

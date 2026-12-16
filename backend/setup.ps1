@@ -8,9 +8,11 @@
 
   Optional switches (for running without questions):
     -Schedule live|saved|keep   live = from mySAU (you sign in), saved = the Nov 16 file,
-                                keep = leave what's loaded
-    -ResetUsers yes|no          yes = put demo users 1-3 back to their demo data (courses, commitments,
-                                preferences). User 4 (returning student) keeps its mySAU data either way;
+                                keep = leave what's loaded. Default: keep if loaded, else saved
+                                (no question; live only when you ask for it)
+    -ResetUsers yes|no          yes (the default, no question) = put demo users 1-3 back to their demo data
+                                (courses, commitments, preferences); no = leave them as they are.
+                                User 4 (returning student) keeps its mySAU data either way;
                                 user 5 (new student) always starts empty anyway
     -ClearReturning yes|no      yes = clear user 4's mySAU data so you can test a first connect again
                                 (default no)
@@ -252,14 +254,9 @@ $counts = Get-Counts
 Step "5/7  This term's course schedule"
 $choice = $Schedule
 if ($choice -eq "ask") {
-    if ($counts["sections"] -gt 0) {
-        $choice = "keep"
-        if (Ask "Already loaded ($($counts['sections']) sections). Refresh it live from mySAU?" $false) { $choice = "live" }
-    } else {
-        $choice = "saved"
-        Write-Host "   The saved Spring 2027 schedule (in the repo) is enough to run and demo Flowsaic."
-        if (Ask "Load the newest one live from mySAU instead? A browser opens and you sign in with your own SAU account." $false) { $choice = "live" }
-    }
+    # No question for now (Victor, Dec 2): use the data we already have. Keep a loaded schedule,
+    # otherwise load the saved file. "-Schedule live" still fetches it from mySAU on purpose.
+    if ($counts["sections"] -gt 0) { $choice = "keep" } else { $choice = "saved" }
 }
 if ($choice -eq "live") {
     Write-Host "   A Chromium window will open. Sign in to mySAU yourself (Microsoft + Duo); you have 5 minutes."
@@ -301,17 +298,13 @@ Ok "Degree plans loaded"
 # it always starts empty without any help from setup.
 $counts = Get-Counts
 $firstTime = $counts["students"] -eq 0
-$reset = $ResetUsers -eq "yes"
+# Users 1-3 always go back to their demo data unless "-ResetUsers no" (Victor, Dec 2).
+$reset = $ResetUsers -ne "no"
 $clear = $ClearReturning -eq "yes"
 if ($firstTime) {
     $reset = $true
     $clear = $false
 } else {
-    if ($ResetUsers -eq "ask") {
-        Write-Host "   Users 1-3 are demo students. User 4 (returning student) keeps its mySAU data."
-        Write-Host "   User 5 (new student) always starts empty, so it never needs resetting."
-        $reset = Ask "Put demo users 1-3 back to their demo data (courses, commitments, preferences)?" $false
-    }
     if ($ClearReturning -eq "ask") {
         $clear = Ask "Clear user 4's mySAU data so you can test a first connect again?" $false
     }
@@ -319,11 +312,11 @@ if ($firstTime) {
 if ($clear) {
     uv run python ..\db\scripts\seed_demo.py --clear-returning
     if ($LASTEXITCODE -ne 0) { Stop-Setup "Creating the sign-in users failed." }
-    Ok "Sign-in users 1-5 are ready; user 4's mySAU data was cleared"
+    Ok "Sign-in users 1-5 are ready (users 1-3 back to their demo data; user 4's mySAU data was cleared)"
 } elseif ($reset) {
     uv run python ..\db\scripts\seed_demo.py
     if ($LASTEXITCODE -ne 0) { Stop-Setup "Creating the sign-in users failed." }
-    Ok "Sign-in users 1-5 are ready (user 4 kept its mySAU data)"
+    Ok "Sign-in users 1-5 are ready (users 1-3 back to their demo data; user 4 kept its mySAU data)"
 } else {
     Ok "Kept the existing sign-in users (user 4 kept its mySAU data)"
 }
